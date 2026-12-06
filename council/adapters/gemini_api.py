@@ -68,7 +68,8 @@ class GeminiAdapter(PeerAdapter):
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
                 "generationConfig": {
-                    "maxOutputTokens": max(256, int((max_words or 250) * 2.5)),
+                    # Allow ample token budget for Gemini 3 thinking tokens; visible word cap is enforced by prompts + budget.py
+                    "maxOutputTokens": max(2048, int((max_words or 250) * 10)),
                 },
             }
             if sandbox and round_idx < self.max_tool_rounds:

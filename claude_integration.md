@@ -8,7 +8,7 @@ This guide explains how **Claude** connects to the Multi-Agent Council on your *
 
 - [x] **Claude CLI Installed:** `C:\Users\ahmed\.local\bin\claude.exe` (`v2.1.337`) is already installed and automatically detected by `python -m council doctor` (even without changing system `PATH`).
 - [x] **Claude Code MCP & Skill Registered:** Active in `C:\Users\ahmed\.claude.json` and `C:\Users\ahmed\.claude\skills\multi-agent-council\SKILL.md`.
-- [ ] **One-Time Subscription Sign-In Required:** Because the Windows Store `Claude` app sandboxes its token inside `WindowsApps`, run the 10-second browser login below once for `claude.exe`.
+- [x] **One-Time Subscription Sign-In Completed:** Verified live with `claude-cli:sonnet` reading workspace files in parallel Round 1 smoke test.
 
 ---
 

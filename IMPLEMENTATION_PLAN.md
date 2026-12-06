@@ -56,7 +56,7 @@ Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](file:///C:/R
 - [x] Install `gh` (`2.106.1`) and native `claude` CLI (`2.1.337`) on Windows 11.
 - [x] Authenticate `gh` and create/push private GitHub repo `https://github.com/ahmedadoha/ai-peer-council`.
 - [x] Configure & verify live `GEMINI_API_KEY` (`gemini-3.1-pro-preview`) and `GROQ_API_KEY` (`openai/gpt-oss-120b`) with workspace sandbox tool calling (`python -m council doctor` 3/3 `[OK]`).
-- [/] Complete one-time `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` in PowerShell for Claude subscription OAuth.
+- [x] Complete one-time `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` in PowerShell for Claude subscription OAuth.
 
 ---
 
@@ -64,5 +64,5 @@ Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](file:///C:/R
 
 - [x] Pass all 24 unit, sandbox, E2E, and MCP Stdio tests (`python -m unittest discover -s tests -v` — 24/24 OK).
 - [x] Verify `python install.py --status` shows `ACTIVE` across Antigravity, Claude Code, and VS Code.
-- [x] Run `python -m council doctor` (`Claude` CLI binary verified; awaiting Gemini/OpenAI keys + one-time `claude auth login`).
-- [ ] Run live 3-vendor council smoke test once API keys and `claude auth login` are completed.
+- [x] Run `python -m council doctor` — **3/3 Council Seats `[OK]`**.
+- [x] Run live 3-vendor parallel council smoke test (`Gemini 3.1 Pro` + `ChatGPT gpt-oss-120b` + `Claude Sonnet CLI` all reading workspace files concurrently).

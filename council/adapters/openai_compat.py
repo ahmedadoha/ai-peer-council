@@ -83,7 +83,8 @@ class OpenAICompatAdapter(PeerAdapter):
                 "messages": messages,
             }
             if max_words:
-                payload["max_tokens"] = max(128, int(max_words * 2.2))
+                # Allow headroom for reasoning-model internal tokens (e.g. gpt-oss-120b / o3); visible words are capped in budget.py
+                payload["max_tokens"] = max(1536, int(max_words * 8))
             if sandbox and round_idx < self.max_tool_rounds:
                 payload["tools"] = sandbox.openai_tools_schema()
 
