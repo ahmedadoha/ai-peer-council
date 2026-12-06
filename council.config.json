@@ -1,0 +1,46 @@
+{
+  "council_name": "AI Peer Council",
+  "default_budget": {
+    "max_words_per_turn": 180,
+    "max_exchanges_per_round": 6,
+    "max_words_per_round": 1200,
+    "soft_warning_ratio": 0.8
+  },
+  "research": {
+    "peer_workspace_read_only": true,
+    "moderator_web_arbitration": true,
+    "max_file_read_bytes": 32768,
+    "max_search_matches": 40
+  },
+  "peers": [
+    {
+      "seat": "Gemini",
+      "display_name": "Gemini",
+      "adapter": "gemini",
+      "model": "gemini-2.5-pro",
+      "api_key_env": "GEMINI_API_KEY",
+      "enabled": true
+    },
+    {
+      "seat": "ChatGPT",
+      "display_name": "ChatGPT",
+      "adapter": "openai_compat",
+      "model": "gpt-4.1",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "enabled": true
+    },
+    {
+      "seat": "Claude",
+      "display_name": "Claude",
+      "adapter": "cli",
+      "cli_provider": "claude",
+      "cli_executable": "claude",
+      "model": "sonnet",
+      "read_only_tools": ["Read", "Glob", "Grep"],
+      "fallback_adapter": "anthropic",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "enabled": true
+    }
+  ]
+}
