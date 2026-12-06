@@ -64,12 +64,14 @@ class GeminiAdapter(PeerAdapter):
         url = self._endpoint(api_key)
 
         for round_idx in range(self.max_tool_rounds + 1):
+            is_short_lightweight = (workspace_path is None) and bool(max_words and max_words <= 95)
+            max_out = 640 if is_short_lightweight else max(2048, int((max_words or 250) * 10))
             payload: dict[str, Any] = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
                 "generationConfig": {
                     # Allow ample token budget for Gemini 3 thinking tokens; visible word cap is enforced by prompts + budget.py
-                    "maxOutputTokens": max(2048, int((max_words or 250) * 10)),
+                    "maxOutputTokens": max_out,
                 },
             }
             if sandbox and round_idx < self.max_tool_rounds:

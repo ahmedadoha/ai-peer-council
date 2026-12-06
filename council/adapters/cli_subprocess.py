@@ -49,10 +49,14 @@ class CLISubprocessAdapter(PeerAdapter):
     def _exe_name(self) -> str:
         return self.peer_config.cli_executable or self._provider()
 
-    def _build_command(self, binary_path: str) -> list[str]:
+    def _build_command(self, binary_path: str, has_workspace: bool = True) -> list[str]:
         provider = self._provider()
         if provider == "claude":
-            tools_csv = ",".join(self.peer_config.read_only_tools or ["Read", "Glob", "Grep"])
+            tools_csv = (
+                ",".join(self.peer_config.read_only_tools or ["Read", "Glob", "Grep"])
+                if has_workspace
+                else ""
+            )
             cmd = [
                 binary_path,
                 "-p",
@@ -108,8 +112,8 @@ class CLISubprocessAdapter(PeerAdapter):
             )
 
         combined_stdin = f"<SYSTEM_INSTRUCTIONS>\n{system_prompt}\n</SYSTEM_INSTRUCTIONS>\n\n{user_prompt}"
-        cmd = self._build_command(binary)
         cwd = str(Path(workspace_path).resolve()) if workspace_path and Path(workspace_path).is_dir() else None
+        cmd = self._build_command(binary, has_workspace=bool(cwd))
 
         def _run_sync() -> subprocess.CompletedProcess[str]:
             env = os.environ.copy()

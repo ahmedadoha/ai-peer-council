@@ -59,20 +59,17 @@ flowchart TD
     A["1. Owner submits topic (+ optional /novote)"] --> B["2. Phase 0 Calibration (Neutral Moderator)"]
     B --> C{"Owner confirms Brief\n& Word Budget?"}
     C -- "Adjustments" --> B
-    C -- "Confirmed" --> D1["3a. Round 1A: Parallel Blind Proposals\n(3 models run concurrently, zero cross-visibility)"]
-    D1 --> D2["3b. Interactive Peer Chat\n(Critique, verify files, tag ENDORSE / CONCERN / BLOCK)"]
+    C -- "Confirmed" --> D1["3a. Round 1A: Parallel Blind Proposals\n(Streams each model live to .council/live_exchange.md)"]
+    D1 --> D2["3b. Interactive Peer Chat\n(Critique, tag ENDORSE/CONCERN/BLOCK + hidden secret vote)"]
     D2 --> W["Orchestrator tracks word & turn budget\n(80% soft wrap-up warning -> 100% hard stop)"]
-    W --> E{"Converged or Deadlocked?"}
-    E -- "BLOCK / Unresolved" --> F["Automatic Deadlock Vote\n(Records Majority + Minority Views)"]
-    E -- "Converged" --> G["4. Moderator delivers 4-part Round Report"]
-    F --> G
-    G --> H{"Owner Checkpoint"}
-    H -- "General question" --> I["Moderator answers neutrally"] --> H
+    W --> G["4. Moderator delivers Plain-Language Owner Summary"]
+    G --> H{"Owner Checkpoint (Strict Hold)"}
+    H -- "Clarifying question" --> I["Moderator answers directly (NO auto-Round 2)"] --> H
     H -- "@Peer question" --> J["Named peer answers directly"] --> H
-    H -- "Steer to Round N+1" --> K["Compress to Living Brief"] --> D2
+    H -- "Explicit request for Round N+1" --> K["Compress to Living Brief"] --> D2
     H -- "/vote or /end" --> V{"MVP Voting Active?"}
-    V -- "Yes (default)" --> M["5a. Blind Peer MVP Vote -> 1-Line Winner Celebration\n& All-Time Standings Table"]
-    V -- "No (/novote)" --> N["5b. Save Final Markdown Summary & Close"]
+    V -- "Yes (default)" --> M["5a. Instant 0-Call Hidden Vote Tally -> Celebration\n+ 2 Workspace .md Files & All-Time Standings"]
+    V -- "No (/novote)" --> N["5b. Generate Discussion .md + 2-Part Proposal/Prompt .md & Close"]
 ```
 
 ---
@@ -172,17 +169,20 @@ You can enable or disable the plugin either inside each IDE's UI or from PowerSh
    > *"Convene the council to review `AI_Project_Management_Initial_Architecture_Brief.md` and recommend the simplest reliable MVP stack."*  
    > *(Add `/novote` anywhere in that prompt if you want a pure collaborative session with no MVP trophy vote.)*
 2. **Confirm Calibration (Phase 0):** The Host Moderator presents a crisp **Enhanced Problem Brief** + **Communication Budget** (e.g., `180 words/turn`, `6 exchanges/round`). Reply *"Confirmed"* (or tweak constraints).
-3. **Automatic Round 1 Execution (Phases 1A & 1B):**
-   - **Blind Round 1A:** Gemini, ChatGPT, and Claude inspect your workspace files in parallel and submit independent proposals without seeing each other's outputs.
-   - **Interactive Round 1B:** Peers critique, verify file citations, adopt better ideas, and tag their stance (`ENDORSE`, `CONCERN`, or `BLOCK`). If unresolved `BLOCK`s remain when the budget hits 100%, an automatic **Deadlock Vote** records both Majority and Minority recommendations.
-4. **Review the Round Report & Steer (Phase 2):** The Moderator presents a 4-part summary (*Key Ideas & Evolution*, *Collective Recommendation*, *Minority Opinion / Open Risks*, *Suggested Next Paths*). You can now:
-   - Ask a general question → **Moderator answers**.
+3. **Live-Streamed Round 1 Execution (Phases 1A & 1B):**
+   - Open `<active_workspace>/.council/live_exchange.md` in a side pane to watch every peer's response appear live the instant each model finishes speaking (`0` extra Moderator tokens).
+   - **Blind Round 1A:** Gemini, ChatGPT, and Claude inspect your workspace files in parallel (`asyncio.as_completed`) and submit independent proposals with zero cross-visibility.
+   - **Interactive Round 1B:** Peers critique, verify file citations, adopt better ideas, tag their stance (`ENDORSE`, `CONCERN`, or `BLOCK`), and submit a stripped secret ballot (`HiddenVote` + `WinQuote`) while context is hot.
+4. **Review the Plain-Language Owner Report & Ask Questions (Phase 2):** The Moderator translates the technical exchange into a clear, plain-English **Owner Summary** (*Recommended Decision*, *Why / Simple Rationale*, *Key Trade-offs & Stances*). Round 2 **never** starts automatically:
+   - Ask any clarifying question → **Moderator answers directly and waits**.
    - Ask a specific peer: `@Claude why did you prefer SQLite over Postgres?` → **Claude answers directly**.
-   - Request **Round 2** with new constraints → Orchestrator compresses prior turns into a compact **Living Brief** and runs focused refinement.
-5. **Conclude & Award Session MVP (Phase 4):**
+   - Explicitly request **Round 2** (*"Run round 2 with constraint X"*) → Orchestrator compresses prior turns into a compact **Living Brief** and runs focused refinement.
+5. **Conclude, Instant Vote Tally & Two-Part Deliverables (Phase 4):**
    - Type **`/vote`** or **`/end`**.
-   - Unless `/novote` was set, all 3 peers cast **simultaneous blind MVP ballots** (self-voting is mechanically rejected and retried).
-   - The winning model delivers **one celebratory closing sentence**, a full Markdown session record is saved to `data/sessions/`, and the **All-Time Council Standings** (`👑 "The Boss"`, `⭐ "The Star"`) are displayed to you.
+   - Unless `/novote` was set, the Orchestrator **instantly tallies** the secret in-round ballots (`0` extra LLM calls) and displays the winner's 1-sentence celebration + **All-Time Council Standings** (`👑 "The Boss"`, `⭐ "The Star"`).
+   - Two clean Markdown files are saved in your **active workspace** (`<workspace>/.council/`, never inside `ai-peer-council`):
+     1. **`<topic>-discussion.md`** — Well-formatted reference transcript of the entire peer exchange.
+     2. **`<topic>-proposal-and-prompt.md`** — **Part 1:** Plain-language Owner Summary & Rationale; **Part 2:** Ready-to-run AI Implementation Prompt (including details & risks) so you can simply tell the next coding AI: *"Follow the instructions in this file."*
 
 ---
 
@@ -194,7 +194,7 @@ You can enable or disable the plugin either inside each IDE's UI or from PowerSh
 | :--- | :--- | :--- |
 | **`/novote`** | Anywhere in your opening prompt | Runs in pure collaborative mode — omits MVP rubric and skips Phase 4 voting & scoreboard. |
 | **`@Gemini <question>`**<br>**`@ChatGPT <question>`**<br>**`@Claude <question>`** | After any Round Report | Routes your question directly to that specific Council Peer (`@gpt`, `@openai`, `@sonnet`, `@opus` aliases also work). |
-| **`/vote`** or **`/end`** | When ready to close the meeting | Triggers blind MVP voting (if enabled), 1-line winner celebration, Markdown archiving, and leaderboard display. |
+| **`/vote`** or **`/end`** | When ready to close the meeting | Instantly tallies secret MVP ballots (if enabled), generates the two workspace `.md` deliverables, and displays standings. |
 | **`/ai_winner <Peer>`** *(or `"the winner is <Peer>"`)* | At closing or after a `1–1–1` tie | Directly awards or overrides the Session MVP trophy (or breaks a 3-way tie). |
 | **`/council`** | VS Code Copilot Chat | Loads the Neutral Moderator prompt workflow in VS Code Agent Mode. |
 
@@ -204,7 +204,7 @@ You can enable or disable the plugin either inside each IDE's UI or from PowerSh
 | :--- | :--- |
 | **`Stance: ENDORSE`** | Peer endorses the emerging collective recommendation. |
 | **`Stance: CONCERN`** | Peer agrees overall, but records a specific caveat or risk for the Owner. |
-| **`Stance: BLOCK`** | Peer flags an unacceptable flaw; triggers a **Deadlock Vote** if unresolved by round cutoff. |
+| **`Stance: BLOCK`** | Peer flags an unacceptable flaw; deterministically records Majority vs. Minority positions if unresolved by round cutoff. |
 | **`per <file>:<line>`** | Inline citation to a verified file/line or source inspected via read-only tools. |
 | **`[Assumed]`** | Marks an unchecked factual claim so assumptions never masquerade as verified facts. |
 | **`[Needs Verification: ...]`** | Flags an external web fact for the Host Moderator to verify using web search between rounds. |
@@ -293,18 +293,19 @@ ai-peer-council/
 ├── install.py                         # Cross-IDE installer & enable/disable toggler
 ├── council/                           # Core Python package (stdlib-only)
 │   ├── __main__.py                    # CLI (`doctor`, `scoreboard`, `mcp`)
-│   ├── orchestrator.py                # Phase 0–4 state machine & parallel fan-out
-│   ├── mcp_server.py                  # JSON-RPC 2.0 Stdio MCP server (8 tools)
-│   ├── prompts.py                     # Epistemic, stance, & rubric prompt builders
+│   ├── orchestrator.py                # Phase 0–4 state machine, live stream, & Round 2 gate
+│   ├── mcp_server.py                  # JSON-RPC 2.0 Stdio MCP server (9 tools)
+│   ├── formatting.py                  # Live exchange stream & 2-part Markdown exporters
+│   ├── prompts.py                     # Epistemic, stance, & hidden ballot prompt builders
 │   ├── budget.py                      # Word/turn counter (~80% warning & 100% stop)
 │   ├── compression.py                 # Living Brief + Open Questions compressor
-│   ├── voting.py                      # Convergence, Deadlock, & Blind MVP tallying
+│   ├── voting.py                      # Convergence, hidden ballot parser, & MVP tallying
 │   ├── commands.py                    # /novote, /vote, /end, /ai_winner, @Peer parser
 │   ├── research.py                    # Path-jailed read-only workspace tools
-│   ├── ledger.py                      # SQLite scoreboard & Markdown session exporter
+│   ├── ledger.py                      # SQLite scoreboard & session persistence
 │   └── adapters/                      # Gemini, OpenAI-compat, Anthropic, CLI, & Mock
 ├── integrations/                      # Antigravity, Claude Code, & VS Code bundles
-└── tests/                             # 24 unit, sandbox, E2E, & stdio MCP tests
+└── tests/                             # 27 unit, sandbox, E2E, & stdio MCP tests
 ```
 
 Run the full automated test suite anytime:

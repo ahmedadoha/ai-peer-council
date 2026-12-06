@@ -184,6 +184,7 @@ class MvpBallot:
     justification: str
     valid: bool = True
     invalid_reason: str | None = None
+    win_quote: str = ""
 
 
 @dataclass
@@ -207,10 +208,12 @@ class SessionRecord:
     peers: list[PeerConfig]
     status: SessionStatus = SessionStatus.ACTIVE
     current_round: int = 0
+    output_dir: str = ""
     winner_seat: str | None = None
     winner_model_id: str | None = None
     win_source: WinSource | None = None
     celebration_line: str | None = None
     final_summary: str | None = None
+    implementation_prompt: str | None = None
     created_at: str = ""
     closed_at: str | None = None

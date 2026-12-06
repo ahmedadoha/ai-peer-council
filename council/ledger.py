@@ -11,6 +11,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from council.formatting import (
+    cleanup_live_exchange_file,
+    format_discussion_markdown,
+    format_proposal_and_prompt_markdown,
+    resolve_safe_output_dir,
+    slugify,
+)
 from council.models import (
     BudgetConfig,
     LivingBrief,
@@ -26,11 +33,6 @@ from council.models import (
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-
-
-def _slugify(text: str, max_len: int = 42) -> str:
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.strip().lower()).strip("-")
-    return (slug[:max_len].rstrip("-")) or "council-session"
 
 
 @dataclass
@@ -50,8 +52,8 @@ class CouncilLedger:
     def __init__(self, db_path: Path, sessions_dir: Path | None = None) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.sessions_dir = Path(sessions_dir) if sessions_dir else (self.db_path.parent / "sessions")
-        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        # Never create a `data/sessions` folder inside the ai-peer-council repo; `.md` exports go to active workspace.
+        self.sessions_dir = Path(sessions_dir) if sessions_dir else None
         self._init_schema()
 
     @contextmanager
@@ -65,6 +67,12 @@ class CouncilLedger:
         finally:
             conn.close()
 
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl_type: str) -> None:
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
+
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(
@@ -74,6 +82,7 @@ class CouncilLedger:
                     topic TEXT NOT NULL,
                     enhanced_brief TEXT NOT NULL,
                     workspace_path TEXT NOT NULL,
+                    output_dir TEXT NOT NULL DEFAULT '',
                     novote INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'ACTIVE',
                     current_round INTEGER NOT NULL DEFAULT 0,
@@ -85,6 +94,7 @@ class CouncilLedger:
                     win_source TEXT,
                     celebration_line TEXT,
                     final_summary TEXT,
+                    implementation_prompt TEXT,
                     created_at TEXT NOT NULL,
                     closed_at TEXT
                 );
@@ -125,10 +135,14 @@ class CouncilLedger:
                     justification TEXT NOT NULL,
                     valid INTEGER NOT NULL DEFAULT 1,
                     invalid_reason TEXT,
+                    win_quote TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
                 """
             )
+            self._ensure_column(conn, "sessions", "output_dir", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "sessions", "implementation_prompt", "TEXT")
+            self._ensure_column(conn, "mvp_votes", "win_quote", "TEXT NOT NULL DEFAULT ''")
 
     def create_session(self, session: SessionRecord) -> SessionRecord:
         if not session.created_at:
@@ -137,17 +151,18 @@ class CouncilLedger:
             conn.execute(
                 """
                 INSERT INTO sessions (
-                    id, topic, enhanced_brief, workspace_path, novote, status,
+                    id, topic, enhanced_brief, workspace_path, output_dir, novote, status,
                     current_round, budget_json, living_brief_json, peers_json,
                     winner_seat, winner_model_id, win_source, celebration_line,
-                    final_summary, created_at, closed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    final_summary, implementation_prompt, created_at, closed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.id,
                     session.topic,
                     session.enhanced_brief,
                     session.workspace_path,
+                    session.output_dir,
                     1 if session.novote else 0,
                     session.status.value,
                     session.current_round,
@@ -159,6 +174,7 @@ class CouncilLedger:
                     session.win_source.value if session.win_source else None,
                     session.celebration_line,
                     session.final_summary,
+                    session.implementation_prompt,
                     session.created_at,
                     session.closed_at,
                 ),
@@ -175,6 +191,7 @@ class CouncilLedger:
             topic=row["topic"],
             enhanced_brief=row["enhanced_brief"],
             workspace_path=row["workspace_path"],
+            output_dir=row["output_dir"] or "",
             novote=bool(row["novote"]),
             status=SessionStatus(row["status"]),
             current_round=int(row["current_round"]),
@@ -186,6 +203,7 @@ class CouncilLedger:
             win_source=WinSource(row["win_source"]) if row["win_source"] else None,
             celebration_line=row["celebration_line"],
             final_summary=row["final_summary"],
+            implementation_prompt=row["implementation_prompt"],
             created_at=row["created_at"],
             closed_at=row["closed_at"],
         )
@@ -195,7 +213,8 @@ class CouncilLedger:
             conn.execute(
                 """
                 UPDATE sessions
-                SET status = ?,
+                SET output_dir = ?,
+                    status = ?,
                     current_round = ?,
                     living_brief_json = ?,
                     winner_seat = ?,
@@ -203,10 +222,12 @@ class CouncilLedger:
                     win_source = ?,
                     celebration_line = ?,
                     final_summary = ?,
+                    implementation_prompt = ?,
                     closed_at = ?
                 WHERE id = ?
                 """,
                 (
+                    session.output_dir,
                     session.status.value,
                     session.current_round,
                     json.dumps(session.living_brief.to_dict()),
@@ -215,6 +236,7 @@ class CouncilLedger:
                     session.win_source.value if session.win_source else None,
                     session.celebration_line,
                     session.final_summary,
+                    session.implementation_prompt,
                     session.closed_at,
                     session.id,
                 ),
@@ -281,6 +303,14 @@ class CouncilLedger:
             for r in rows
         ]
 
+    def has_completed_round(self, session_id: str, round_number: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM rounds WHERE session_id = ? AND round_number = ?",
+                (session_id, round_number),
+            ).fetchone()
+        return row is not None
+
     def save_round_summary(
         self,
         session_id: str,
@@ -324,6 +354,73 @@ class CouncilLedger:
                 ),
             )
 
+    def upsert_mvp_ballot(self, session_id: str, ballot: MvpBallot) -> None:
+        """
+        Store or update a single peer's rolling secret ballot captured during discussion:
+        - Valid ballots overwrite any previous ballot for that voter (preserving an earlier win_quote if omitted).
+        - Invalid ballots (e.g., accidental self-vote on a later turn) NEVER overwrite an earlier valid ballot.
+        """
+        now = utc_now_iso()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM mvp_votes WHERE session_id = ? AND LOWER(voter_seat) = LOWER(?)",
+                (session_id, ballot.voter_seat),
+            ).fetchone()
+
+            if existing:
+                prior_valid = bool(existing["valid"])
+                merged_quote = ballot.win_quote or existing["win_quote"] or ""
+                if not ballot.valid and prior_valid:
+                    if merged_quote != (existing["win_quote"] or ""):
+                        conn.execute(
+                            "UPDATE mvp_votes SET win_quote = ? WHERE id = ?",
+                            (merged_quote, existing["id"]),
+                        )
+                    return
+
+                conn.execute(
+                    """
+                    UPDATE mvp_votes
+                    SET voter_seat = ?,
+                        voted_for_seat = ?,
+                        justification = ?,
+                        valid = ?,
+                        invalid_reason = ?,
+                        win_quote = ?,
+                        created_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        ballot.voter_seat,
+                        ballot.voted_for_seat,
+                        ballot.justification,
+                        1 if ballot.valid else 0,
+                        ballot.invalid_reason,
+                        merged_quote,
+                        now,
+                        existing["id"],
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO mvp_votes (
+                        session_id, voter_seat, voted_for_seat,
+                        justification, valid, invalid_reason, win_quote, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        ballot.voter_seat,
+                        ballot.voted_for_seat,
+                        ballot.justification,
+                        1 if ballot.valid else 0,
+                        ballot.invalid_reason,
+                        ballot.win_quote or "",
+                        now,
+                    ),
+                )
+
     def save_mvp_ballots(self, session_id: str, ballots: list[MvpBallot]) -> None:
         now = utc_now_iso()
         with self._connect() as conn:
@@ -333,8 +430,8 @@ class CouncilLedger:
                     """
                     INSERT INTO mvp_votes (
                         session_id, voter_seat, voted_for_seat,
-                        justification, valid, invalid_reason, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        justification, valid, invalid_reason, win_quote, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         session_id,
@@ -343,6 +440,7 @@ class CouncilLedger:
                         b.justification,
                         1 if b.valid else 0,
                         b.invalid_reason,
+                        b.win_quote or "",
                         now,
                     ),
                 )
@@ -360,6 +458,7 @@ class CouncilLedger:
                 justification=r["justification"],
                 valid=bool(r["valid"]),
                 invalid_reason=r["invalid_reason"],
+                win_quote=r["win_quote"] or "",
             )
             for r in rows
         ]
@@ -507,7 +606,18 @@ class CouncilLedger:
             )
         return "\n".join(lines)
 
-    def export_session_markdown(self, session_id: str) -> Path:
+    def export_session_files(
+        self,
+        session_id: str,
+        output_dir: str | Path | None = None,
+        council_repo_root: Path | None = None,
+    ) -> tuple[Path, Path]:
+        """
+        Export the two well-formatted session `.md` files upon closing (`/end` or `/vote`):
+        1. `<date>_<slug>-discussion.md` — Clean, readable reference record of the peer-to-peer exchange.
+        2. `<date>_<slug>-proposal-and-prompt.md` — Part 1 (Owner Summary) + Part 2 (Ready-to-Use AI Implementation Prompt).
+        Saved strictly in the active workspace / session artifact directory (never inside `ai-peer-council`).
+        """
         session = self.get_session(session_id)
         if not session:
             raise ValueError(f"Unknown session_id: {session_id}")
@@ -515,56 +625,31 @@ class CouncilLedger:
         turns = self.get_turns(session_id)
         ballots = self.get_mvp_ballots(session_id)
 
-        ts_prefix = session.created_at[:19].replace(":", "").replace("-", "").replace("T", "_")
-        filename = f"{ts_prefix}_{_slugify(session.topic)}_{session.id[:8]}.md"
-        out_path = self.sessions_dir / filename
-
-        md: list[str] = [
-            f"# Council Session — {session.topic}",
-            "",
-            f"- **Session ID:** `{session.id}`",
-            f"- **Workspace:** `{session.workspace_path}`",
-            f"- **Created:** `{session.created_at}`",
-            f"- **Closed:** `{session.closed_at or 'In Progress'}`",
-            f"- **Voting Mode:** `{'Collaborative (/novote)' if session.novote else 'MVP Vote Enabled'}`",
-        ]
-        if session.winner_seat:
-            md.append(
-                f"- **Session MVP Winner:** 🏆 **{session.winner_seat}** "
-                f"(`{session.winner_model_id or 'model'}` via `{session.win_source.value if session.win_source else ''}`)"
-            )
-        if session.celebration_line:
-            md.append(f"- **Winner Celebration:** *\"{session.celebration_line}\"*")
-
-        md.extend(
-            [
-                "",
-                "## Enhanced Problem Brief",
-                session.enhanced_brief,
-                "",
-                "## Compressed Living Brief",
-                session.living_brief.to_prompt_block(),
-            ]
+        preferred_dir = output_dir or session.output_dir or self.sessions_dir
+        target_dir = resolve_safe_output_dir(
+            workspace_path=session.workspace_path,
+            council_repo_root=council_repo_root,
+            explicit_output_dir=preferred_dir,
         )
 
-        if session.final_summary:
-            md.extend(["", "## Final Council Summary", session.final_summary])
+        ts_prefix = (session.created_at or utc_now_iso())[:19].replace(":", "").replace("-", "").replace("T", "_")
+        slug = slugify(session.topic)
 
-        if ballots:
-            md.extend(["", "## Blind MVP Ballots"])
-            for b in ballots:
-                validity = "" if b.valid else f" *(Invalid: {b.invalid_reason})*"
-                md.append(f"- **{b.voter_seat}** → **{b.voted_for_seat}**: {b.justification}{validity}")
+        discussion_path = target_dir / f"{ts_prefix}_{slug}-discussion.md"
+        proposal_prompt_path = target_dir / f"{ts_prefix}_{slug}-proposal-and-prompt.md"
 
-        if turns:
-            md.extend(["", "## Session Turn Log"])
-            for t in turns:
-                stance_badge = f" [`{t.stance.value}`]" if t.stance != Stance.NONE else ""
-                md.append(
-                    f"### [Round {t.round_number} | {t.phase}] {t.peer_seat} (`{t.model_id}`){stance_badge}"
-                )
-                md.append(t.content)
-                md.append("")
+        discussion_path.write_text(
+            format_discussion_markdown(session, turns, ballots),
+            encoding="utf-8",
+        )
+        proposal_prompt_path.write_text(
+            format_proposal_and_prompt_markdown(session),
+            encoding="utf-8",
+        )
 
-        out_path.write_text("\n".join(md).strip() + "\n", encoding="utf-8")
-        return out_path
+        cleanup_live_exchange_file(session)
+        return discussion_path, proposal_prompt_path
+
+    def export_session_markdown(self, session_id: str) -> Path:
+        discussion_path, _ = self.export_session_files(session_id)
+        return discussion_path

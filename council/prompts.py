@@ -77,6 +77,8 @@ def build_interactive_turn_prompt(
     max_words: int,
     steering_prompt: str | None = None,
     soft_warning_directive: str | None = None,
+    novote: bool = False,
+    eligible_other_seats: list[str] | None = None,
 ) -> str:
     parts = [f"## Round {round_number} — Interactive Peer Discussion (Your Seat: `{peer_seat}`)"]
 
@@ -96,16 +98,27 @@ def build_interactive_turn_prompt(
             transcript_lines.append(f"**{t.peer_seat}** ({t.phase}){tag}:\n{t.content}")
         parts.append("### Current Round Peer Exchanges\n" + "\n\n".join(transcript_lines))
 
-    parts.append(
-        "### Your Turn Instructions\n"
-        f"- Critique, refine, or synthesize peer ideas honestly in **≤ {max_words} words** (no pleasantries or repetition).\n"
-        "- Upgrade your proposal if a peer uncovered a real flaw or better design; push back clearly if you spot a genuine risk.\n"
-        "- Mark unverified factual claims `[Assumed]` or cite verified sources inline (`per <file>:<line>`).\n"
-        "- **Mandatory Final Line:** End with exactly one convergence tag:\n"
-        "  - `Stance: ENDORSE` (endorse the emerging collective recommendation)\n"
-        "  - `Stance: CONCERN` (agree overall, but record a specific caveat/risk)\n"
-        "  - `Stance: BLOCK` (unacceptable flaw remains; explain the exact blocker)"
-    )
+    instructions = [
+        "### Your Turn Instructions",
+        f"- Critique, refine, or synthesize peer ideas honestly in **≤ {max_words} words** (no pleasantries or repetition).",
+        "- Upgrade your proposal if a peer uncovered a real flaw or better design; push back clearly if you spot a genuine risk.",
+        "- Mark unverified factual claims `[Assumed]` or cite verified sources inline (`per <file>:<line>`).",
+        "- **Mandatory Stance Line:** End your visible discussion with exactly one convergence tag:",
+        "  - `Stance: ENDORSE` (endorse the emerging collective recommendation)",
+        "  - `Stance: CONCERN` (agree overall, but record a specific caveat/risk)",
+        "  - `Stance: BLOCK` (unacceptable flaw remains; explain the exact blocker)",
+    ]
+    if not novote and eligible_other_seats:
+        candidates_str = " | ".join(eligible_other_seats)
+        instructions.extend(
+            [
+                "- **Mandatory Secret Ballot Footer (stripped automatically before other peers or live viewers see your turn; excluded from word cap; NO self-voting):**",
+                f"  `HiddenVote: <{candidates_str}> | <1 short sentence on why their contribution helped the Owner most so far>`",
+                "  `WinQuote: <1 short celebratory sentence (max 25 words) in case peers elect you Session MVP>`",
+            ]
+        )
+
+    parts.append("\n".join(instructions))
     return "\n\n".join(parts)
 
 
@@ -149,6 +162,31 @@ def build_deadlock_vote_prompt(
     )
 
 
+def _compact_peer_digest(session_turns: list[TurnRecord], max_chars_per_peer: int = 320) -> str:
+    """Build a compact ~150-word per-peer contribution digest instead of re-sending full raw transcripts."""
+    by_seat: dict[str, list[TurnRecord]] = {}
+    for t in session_turns:
+        if t.phase in ("round_1_blind", "interactive"):
+            by_seat.setdefault(t.peer_seat, []).append(t)
+
+    if not by_seat:
+        return "See Living Brief above."
+
+    lines = []
+    for seat, turns in by_seat.items():
+        first_snippet = " ".join(turns[0].content.split())[: max_chars_per_peer // 2]
+        last_turn = turns[-1]
+        last_snippet = " ".join(last_turn.content.split())[: max_chars_per_peer // 2]
+        if len(turns) == 1:
+            lines.append(f"- **{seat}** [Stance: {last_turn.stance.value}]: {first_snippet}")
+        else:
+            lines.append(
+                f"- **{seat}** [Final Stance: {last_turn.stance.value}]: "
+                f"Opened with: {first_snippet} ... Latest: {last_snippet}"
+            )
+    return "\n".join(lines)
+
+
 def build_mvp_vote_prompt(
     voter_seat: str,
     eligible_other_seats: list[str],
@@ -156,11 +194,7 @@ def build_mvp_vote_prompt(
     session_turns: list[TurnRecord],
     retry_error: str | None = None,
 ) -> str:
-    turns_digest = "\n\n".join(
-        f"[R{t.round_number} {t.phase}] **{t.peer_seat}**:\n{t.content}"
-        for t in session_turns
-        if t.phase in ("round_1_blind", "interactive", "peer_qa")
-    )
+    digest = _compact_peer_digest(session_turns)
     retry_banner = (
         f"\n> **CORRECTION REQUIRED:** Your previous ballot was rejected (`{retry_error}`). "
         f"You MUST vote for one of: {', '.join(eligible_other_seats)} (self-voting is strictly forbidden).\n"
@@ -173,9 +207,9 @@ def build_mvp_vote_prompt(
         f"**Eligible Candidates (No Self-Voting):** {', '.join(eligible_other_seats)}\n\n"
         f"{SESSION_MVP_RUBRIC_BLOCK}\n\n"
         f"### Final Living Brief\n{living_brief.to_prompt_block()}\n\n"
-        f"### Session Contributions Digest\n{turns_digest}\n\n"
-        "Respond strictly as JSON with a 1-sentence justification:\n"
-        f'```json\n{{"vote": "<{" | ".join(eligible_other_seats)}>", "justification": "<1 concise sentence citing their decisive contribution>"}}\n```'
+        f"### Compact Peer Digest\n{digest}\n\n"
+        "Respond strictly as JSON with a 1-sentence justification and a 1-sentence win quote:\n"
+        f'```json\n{{"vote": "<{" | ".join(eligible_other_seats)}>", "justification": "<1 concise sentence citing their decisive contribution>", "win_quote": "<1 celebratory closing sentence (max 25 words) if you win>"}}\n```'
     )
 
 

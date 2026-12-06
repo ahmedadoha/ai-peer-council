@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import unittest
 
-from council.models import Stance
+from council.models import Stance, TurnRecord
 from council.voting import (
     evaluate_convergence,
+    extract_and_strip_hidden_ballot,
     parse_deadlock_ballot,
     parse_mvp_ballot,
+    synthesize_deadlock_from_turns,
     tally_deadlock_votes,
     tally_mvp_votes,
 )
@@ -31,6 +33,31 @@ class TestVoting(unittest.TestCase):
         )
         self.assertFalse(ok_block)
         self.assertIn("Blocked by ChatGPT", note_block)
+
+    def test_extract_and_strip_hidden_ballot_keeps_text_clean(self) -> None:
+        raw = (
+            "Adopt SQLite WAL mode per db.py:12.\n"
+            "Stance: ENDORSE\n"
+            "HiddenVote: Claude | Spotted the write-lock contention early. Extra sentence trimmed.\n"
+            "WinQuote: Honored to help ship a fast storage layer! Extra sentence."
+        )
+        cleaned, ballot = extract_and_strip_hidden_ballot("Gemini", raw, SEATS)
+        self.assertNotIn("HiddenVote", cleaned)
+        self.assertNotIn("WinQuote", cleaned)
+        self.assertIn("Stance: ENDORSE", cleaned)
+        assert ballot is not None
+        self.assertTrue(ballot.valid)
+        self.assertEqual(ballot.voted_for_seat, "Claude")
+        self.assertEqual(ballot.justification, "Spotted the write-lock contention early.")
+        self.assertEqual(ballot.win_quote, "Honored to help ship a fast storage layer!")
+
+    def test_hidden_self_vote_marked_invalid(self) -> None:
+        raw = "My proposal is best.\nStance: ENDORSE\nHiddenVote: Gemini | Voting for myself."
+        cleaned, ballot = extract_and_strip_hidden_ballot("Gemini", raw, SEATS)
+        self.assertNotIn("HiddenVote", cleaned)
+        assert ballot is not None
+        self.assertFalse(ballot.valid)
+        self.assertEqual(ballot.invalid_reason, "self_vote_prohibited")
 
     def test_self_vote_is_deterministically_rejected(self) -> None:
         ballot = parse_mvp_ballot(
@@ -87,6 +114,21 @@ class TestVoting(unittest.TestCase):
         self.assertTrue(res.deadlocked)
         self.assertIn("SQLite", res.majority_recommendation)
         self.assertIn("ChatGPT -> Postgres", res.minority_opinion)
+
+    def test_synthesize_deadlock_from_turns_zero_llm_calls(self) -> None:
+        turns = [
+            TurnRecord("s1", 1, "interactive", "Gemini", "m", "Use SQLite WAL.\nStance: ENDORSE", Stance.ENDORSE),
+            TurnRecord("s1", 1, "interactive", "Claude", "m", "SQLite fits single host.\nStance: CONCERN", Stance.CONCERN),
+            TurnRecord("s1", 1, "interactive", "ChatGPT", "m", "Need cloud Postgres.\nStance: BLOCK", Stance.BLOCK),
+        ]
+        res = synthesize_deadlock_from_turns(
+            turns,
+            {"Gemini": Stance.ENDORSE, "Claude": Stance.CONCERN, "ChatGPT": Stance.BLOCK},
+            SEATS,
+        )
+        self.assertTrue(res.deadlocked)
+        self.assertIn("Majority Position (2/3 peers)", res.majority_recommendation)
+        self.assertIn("ChatGPT — BLOCK", res.minority_opinion)
 
 
 if __name__ == "__main__":

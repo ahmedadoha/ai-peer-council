@@ -73,8 +73,9 @@ class TestMCPStdioServer(unittest.TestCase):
 
             tools_resp = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
             tool_names = [t["name"] for t in tools_resp["result"]["tools"]]
-            self.assertEqual(len(tool_names), 8)
+            self.assertEqual(len(tool_names), 9)
             self.assertIn("council_start_session", tool_names)
+            self.assertIn("council_run_round_1", tool_names)
             self.assertIn("council_run_round_1_blind", tool_names)
 
             start_resp = rpc(
@@ -95,21 +96,60 @@ class TestMCPStdioServer(unittest.TestCase):
             self.assertFalse(start_resp["result"]["isError"])
             started_data = json.loads(start_resp["result"]["content"][0]["text"])
             sid = started_data["session_id"]
+            self.assertTrue(Path(started_data["live_exchange_path"]).is_file())
 
-            blind_resp = rpc(
+            r1_resp = rpc(
                 {
                     "jsonrpc": "2.0",
                     "id": 4,
                     "method": "tools/call",
                     "params": {
-                        "name": "council_run_round_1_blind",
+                        "name": "council_run_round_1",
                         "arguments": {"session_id": sid},
                     },
                 }
             )
-            self.assertFalse(blind_resp["result"]["isError"])
-            blind_data = json.loads(blind_resp["result"]["content"][0]["text"])
-            self.assertEqual(len(blind_data["proposals"]), 3)
+            self.assertFalse(r1_resp["result"]["isError"])
+            r1_data = json.loads(r1_resp["result"]["content"][0]["text"])
+            self.assertEqual(len(r1_data["blind_proposals"]), 3)
+            self.assertGreaterEqual(len(r1_data["exchanges"]), 3)
+
+            # Unconfirmed Round 2 call MUST return tool error
+            unconfirmed_r2 = rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "council_run_interactive_chat",
+                        "arguments": {"session_id": sid, "round_number": 2},
+                    },
+                }
+            )
+            self.assertTrue(unconfirmed_r2["result"]["isError"])
+            self.assertIn("owner_confirmed_next_round", unconfirmed_r2["result"]["content"][0]["text"])
+
+            # Close session -> writes both formatted .md files and removes live_exchange.md
+            close_resp = rpc(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "council_close_session",
+                        "arguments": {
+                            "session_id": sid,
+                            "owner_summary": "Simple plain-English recommendation for Owner.",
+                            "implementation_prompt": "Step 1: Create module X.\nRisks: Handle timeout.",
+                        },
+                    },
+                }
+            )
+            self.assertFalse(close_resp["result"]["isError"])
+            closed_data = json.loads(close_resp["result"]["content"][0]["text"])
+            self.assertTrue(Path(closed_data["discussion_path"]).is_file())
+            self.assertTrue(Path(closed_data["proposal_prompt_path"]).is_file())
+            self.assertFalse(Path(started_data["live_exchange_path"]).exists())
         finally:
             proc.stdin.close()
             proc.stdout.close()

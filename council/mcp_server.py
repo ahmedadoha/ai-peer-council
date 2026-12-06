@@ -17,7 +17,8 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "name": "council_start_session",
         "description": (
             "Initialize a new 3-model Multi-Agent Council session after Phase 0 calibration "
-            "once the Owner confirms the Enhanced Problem Brief and communication budget."
+            "once the Owner confirms the Enhanced Problem Brief and communication budget. "
+            "Immediately opens `live_exchange.md` in the active workspace so the Owner can watch turns live."
         ),
         "inputSchema": {
             "type": "object",
@@ -29,7 +30,14 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 },
                 "workspace_path": {
                     "type": "string",
-                    "description": "Absolute path of the Owner's active workspace folder so peers have read-only file access.",
+                    "description": "Absolute path of the Owner's active project/workspace folder.",
+                },
+                "output_dir": {
+                    "type": "string",
+                    "description": (
+                        "Optional folder where `live_exchange.md` and final `.md` files should be saved "
+                        "(defaults to `<workspace_path>/.council`; NEVER pass the `ai-peer-council` repo)."
+                    ),
                 },
                 "novote": {
                     "type": "boolean",
@@ -50,14 +58,28 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "items": {"type": "object"},
                 },
             },
-            "required": ["topic", "enhanced_brief"],
+            "required": ["topic", "enhanced_brief", "workspace_path"],
+        },
+    },
+    {
+        "name": "council_run_round_1",
+        "description": (
+            "Execute full Round 1 (Step 1A parallel blind proposals + Step 1B interactive peer discussion) "
+            "in one fast call while streaming every peer response live to `live_exchange.md`."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string", "description": "Active council session ID."}
+            },
+            "required": ["session_id"],
         },
     },
     {
         "name": "council_run_round_1_blind",
         "description": (
-            "Execute Step 1A: Send the confirmed brief simultaneously in parallel to all 3 peers "
-            "with zero cross-visibility to prevent early-speaker anchoring."
+            "Execute Step 1A only: Send the confirmed brief simultaneously in parallel to all 3 peers "
+            "with zero cross-visibility (prefer `council_run_round_1` to run 1A + 1B without extra Moderator latency)."
         ),
         "inputSchema": {
             "type": "object",
@@ -70,18 +92,25 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "name": "council_run_interactive_chat",
         "description": (
-            "Execute Step 1B or Round N+1 interactive peer discussion with ~80% budget warnings, "
-            "100% hard cutoff, stance tracking (ENDORSE/CONCERN/BLOCK), automatic Deadlock Vote if needed, "
-            "and Living Brief context compression."
+            "Execute Round N+1 (or standalone Step 1B) interactive peer discussion. "
+            "IMPORTANT: NEVER call this for Round 2+ when the Owner asks a clarification question! "
+            "Round 2+ is allowed ONLY when the Owner explicitly requests starting another round (`owner_confirmed_next_round=true`)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "session_id": {"type": "string", "description": "Active council session ID."},
-                "round_number": {"type": "integer", "description": "Round number (1 for Round 1B, 2+ for subsequent rounds)."},
+                "round_number": {"type": "integer", "description": "Round number (2+ for subsequent rounds)."},
+                "owner_confirmed_next_round": {
+                    "type": "boolean",
+                    "description": (
+                        "MUST be true for Round 2+. Set true ONLY when the Owner explicitly confirmed or requested "
+                        "starting a new discussion round. NEVER set true to answer Owner clarification questions."
+                    ),
+                },
                 "steering_prompt": {
                     "type": "string",
-                    "description": "Optional Owner steering instructions, verified Moderator research facts, or constraints for Round N+1.",
+                    "description": "Owner steering instructions, verified Moderator research facts, or constraints for Round N+1.",
                 },
             },
             "required": ["session_id"],
@@ -103,8 +132,8 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "name": "council_run_mvp_vote",
         "description": (
-            "Execute Phase 4 simultaneous blind MVP voting across all 3 peers (no self-voting, "
-            "1-sentence justification, 1-sentence winner celebration, or 1-1-1 tie detection)."
+            "Execute Phase 4 instant MVP Vote tally using the secret ballots peers already cast during discussion "
+            "(0 extra LLM calls in normal sessions; handles 1-1-1 tie detection and winner quote)."
         ),
         "inputSchema": {
             "type": "object",
@@ -131,16 +160,41 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "name": "council_close_session",
         "description": (
-            "Save the Final Summary & Markdown transcript archive, close the session, "
-            "and return the persistent All-Time Standings & Champion Titles to show to the Owner."
+            "Called ONLY when closing the session (`/end` or `/vote`). Generates two well-formatted `.md` files "
+            "in the active workspace (never in `ai-peer-council`): "
+            "(1) `<topic>-discussion.md` (full formatted peer exchange) and "
+            "(2) `<topic>-proposal-and-prompt.md` (Part 1: plain Owner Summary; Part 2: detailed AI Implementation Prompt & risks), "
+            "then returns the All-Time Council Standings."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "session_id": {"type": "string"},
-                "final_summary": {"type": "string", "description": "Concise final synthesis of the council's recommendation."},
+                "owner_summary": {
+                    "type": "string",
+                    "description": (
+                        "Part 1 — For the Owner: Readable, concise, plain-language explanation of the recommendation, "
+                        "why it was chosen (simple rationale), and key trade-offs (no AI-to-AI jargon)."
+                    ),
+                },
+                "implementation_prompt": {
+                    "type": "string",
+                    "description": (
+                        "Part 2 — Ready-to-Use AI Implementation Prompt: Detailed, self-contained specification, "
+                        "architecture decisions, target files/components, step-by-step plan, verification criteria, "
+                        "and risks to mitigate—ready for the next coding AI to follow directly."
+                    ),
+                },
+                "output_dir": {
+                    "type": "string",
+                    "description": "Optional target folder in the active project or discussion artifact directory.",
+                },
+                "final_summary": {
+                    "type": "string",
+                    "description": "Legacy alias for `owner_summary`.",
+                },
             },
-            "required": ["session_id", "final_summary"],
+            "required": ["session_id", "owner_summary", "implementation_prompt"],
         },
     },
     {
@@ -166,10 +220,13 @@ class CouncilMCPServer:
                 topic=str(args["topic"]),
                 enhanced_brief=str(args["enhanced_brief"]),
                 workspace_path=args.get("workspace_path"),
+                output_dir=args.get("output_dir"),
                 budget_dict=args.get("budget"),
                 novote=bool(args.get("novote", False)),
                 peer_overrides=args.get("peer_overrides"),
             )
+        if name == "council_run_round_1":
+            return await self.orchestrator.run_round_1(str(args["session_id"]))
         if name == "council_run_round_1_blind":
             return await self.orchestrator.run_round_1_blind(str(args["session_id"]))
         if name == "council_run_interactive_chat":
@@ -177,6 +234,7 @@ class CouncilMCPServer:
                 session_id=str(args["session_id"]),
                 round_number=int(args["round_number"]) if args.get("round_number") is not None else None,
                 steering_prompt=args.get("steering_prompt"),
+                owner_confirmed_next_round=bool(args.get("owner_confirmed_next_round", False)),
             )
         if name == "council_ask_peer":
             return await self.orchestrator.ask_peer(
@@ -196,7 +254,10 @@ class CouncilMCPServer:
         if name == "council_close_session":
             return self.orchestrator.close_session(
                 session_id=str(args["session_id"]),
-                final_summary=str(args["final_summary"]),
+                final_summary=str(args.get("final_summary", "")),
+                owner_summary=args.get("owner_summary"),
+                implementation_prompt=args.get("implementation_prompt"),
+                output_dir=args.get("output_dir"),
             )
         if name == "council_get_scoreboard":
             cfg = load_config(self.orchestrator.repo_root)

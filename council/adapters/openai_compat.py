@@ -83,8 +83,9 @@ class OpenAICompatAdapter(PeerAdapter):
                 "messages": messages,
             }
             if max_words:
+                is_short_lightweight = (workspace_path is None) and (max_words <= 95)
                 # Allow headroom for reasoning-model internal tokens (e.g. gpt-oss-120b / o3); visible words are capped in budget.py
-                payload["max_tokens"] = max(1536, int(max_words * 8))
+                payload["max_tokens"] = 640 if is_short_lightweight else max(1536, int(max_words * 8))
             if sandbox and round_idx < self.max_tool_rounds:
                 payload["tools"] = sandbox.openai_tools_schema()
 

@@ -1,4 +1,4 @@
-"""Convergence evaluation, Deadlock Vote tallying, and Blind MVP Vote mechanics."""
+"""Convergence evaluation, Hidden Ballot extraction, Deadlock synthesis, and Blind MVP Vote mechanics."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from council.models import (
     MvpBallot,
     MvpVoteOutcome,
     Stance,
+    TurnRecord,
 )
 
 _VOTE_TARGET_RE = re.compile(
@@ -23,6 +24,16 @@ _JUSTIFICATION_RE = re.compile(
     r"(?:justification|reason|rationale|why)\s*[:=\-]\s*(.+)",
     re.IGNORECASE | re.DOTALL,
 )
+_HIDDEN_VOTE_LINE_RE = re.compile(
+    r"(?im)^\s*(?:[-*]\s*)?\*{0,2}Hidden[_ ]?Vote\*{0,2}\s*[:=\-]\s*(.+)$"
+)
+_WIN_QUOTE_LINE_RE = re.compile(
+    r"(?im)^\s*(?:[-*]\s*)?\*{0,2}Win[_ ]?Quote\*{0,2}\s*[:=\-]\s*(.+)$"
+)
+_STANCE_LINE_PREFIX_RE = re.compile(
+    r"^(?:stance|verdict|position)\s*[:=\-]",
+    re.IGNORECASE,
+)
 
 
 def evaluate_convergence(
@@ -30,7 +41,7 @@ def evaluate_convergence(
     required_seats: list[str],
 ) -> tuple[bool, str]:
     """
-    Determine whether the council has organically converged or requires a deadlock vote.
+    Determine whether the council has organically converged or requires a deadlock summary.
     - Converged: Every active peer has registered ENDORSE or CONCERN, and zero peers have BLOCK.
     - Deadlocked/Unresolved: Any peer has BLOCK, or one or more peers have not registered a stance.
     """
@@ -63,6 +74,72 @@ def _try_parse_json_object(raw_text: str) -> dict | None:
         return None
 
 
+def extract_and_strip_hidden_ballot(
+    voter_seat: str,
+    raw_text: str,
+    known_seats: list[str],
+) -> tuple[str, MvpBallot | None]:
+    """
+    Extract and completely strip `HiddenVote:` and `WinQuote:` footer lines from a peer turn.
+    - Ensures other peers and the live stream never see secret votes.
+    - Enforces No-Self-Voting and 1-sentence limits deterministically.
+    """
+    vote_matches = list(_HIDDEN_VOTE_LINE_RE.finditer(raw_text))
+    quote_matches = list(_WIN_QUOTE_LINE_RE.finditer(raw_text))
+
+    cleaned = _HIDDEN_VOTE_LINE_RE.sub("", raw_text)
+    cleaned = _WIN_QUOTE_LINE_RE.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+    win_quote = ""
+    if quote_matches:
+        win_quote = enforce_one_sentence(quote_matches[-1].group(1).strip(), max_words=30)
+
+    if not vote_matches:
+        return cleaned, None
+
+    raw_payload = vote_matches[-1].group(1).strip()
+    # Expected format: `<Peer> | <1-sentence reason>` (also tolerates `-`, `—`, or `:`)
+    parts = re.split(r"\s*(?:\||—|--|:|-)\s*", raw_payload, maxsplit=1)
+    raw_target = parts[0].strip().strip("*`[]")
+    raw_reason = parts[1].strip() if len(parts) > 1 else ""
+
+    resolved_target = resolve_seat_name(raw_target, known_seats) if raw_target else None
+    justification = enforce_one_sentence(
+        raw_reason or "Delivered the highest-impact contribution to the Owner.",
+        max_words=45,
+    )
+
+    if not resolved_target:
+        return cleaned, MvpBallot(
+            voter_seat=voter_seat,
+            voted_for_seat=raw_target,
+            justification=justification,
+            valid=False,
+            invalid_reason="unknown_candidate",
+            win_quote=win_quote,
+        )
+
+    if resolved_target.lower() == voter_seat.lower():
+        return cleaned, MvpBallot(
+            voter_seat=voter_seat,
+            voted_for_seat=resolved_target,
+            justification=justification,
+            valid=False,
+            invalid_reason="self_vote_prohibited",
+            win_quote=win_quote,
+        )
+
+    return cleaned, MvpBallot(
+        voter_seat=voter_seat,
+        voted_for_seat=resolved_target,
+        justification=justification,
+        valid=True,
+        invalid_reason=None,
+        win_quote=win_quote,
+    )
+
+
 def parse_mvp_ballot(
     voter_seat: str,
     raw_text: str,
@@ -72,10 +149,11 @@ def parse_mvp_ballot(
     Parse a peer's blind MVP ballot and deterministically enforce:
     1. Valid candidate from known_seats
     2. Strict No-Self-Voting rule
-    3. Concise 1-sentence justification
+    3. Concise 1-sentence justification (+ optional bundled win_quote)
     """
     raw_target: str | None = None
     raw_reason: str = ""
+    raw_quote: str = ""
 
     as_json = _try_parse_json_object(raw_text)
     if as_json:
@@ -92,6 +170,11 @@ def parse_mvp_ballot(
             or as_json.get("rationale")
             or ""
         ).strip()
+        raw_quote = str(
+            as_json.get("win_quote")
+            or as_json.get("celebration")
+            or ""
+        ).strip()
     else:
         vote_match = _VOTE_TARGET_RE.search(raw_text)
         if vote_match:
@@ -100,7 +183,6 @@ def parse_mvp_ballot(
         if just_match:
             raw_reason = just_match.group(1).strip()
         else:
-            # Fallback: use remaining text after the first line
             lines = [ln.strip() for ln in raw_text.strip().splitlines() if ln.strip()]
             if len(lines) > 1:
                 raw_reason = " ".join(lines[1:])
@@ -109,6 +191,7 @@ def parse_mvp_ballot(
 
     resolved_target = resolve_seat_name(raw_target or "", known_seats) if raw_target else None
     justification = enforce_one_sentence(raw_reason or "Delivered the highest-impact contribution.")
+    win_quote = enforce_one_sentence(raw_quote, max_words=30) if raw_quote else ""
 
     if not resolved_target:
         return MvpBallot(
@@ -117,6 +200,7 @@ def parse_mvp_ballot(
             justification=justification,
             valid=False,
             invalid_reason="unknown_candidate",
+            win_quote=win_quote,
         )
 
     if resolved_target.lower() == voter_seat.lower():
@@ -126,6 +210,7 @@ def parse_mvp_ballot(
             justification=justification,
             valid=False,
             invalid_reason="self_vote_prohibited",
+            win_quote=win_quote,
         )
 
     return MvpBallot(
@@ -134,6 +219,7 @@ def parse_mvp_ballot(
         justification=justification,
         valid=True,
         invalid_reason=None,
+        win_quote=win_quote,
     )
 
 
@@ -165,6 +251,67 @@ def tally_mvp_votes(ballots: list[MvpBallot]) -> MvpVoteOutcome:
         winner_seat=top_seat,
         tally=dict(counts),
         ballots=ballots,
+    )
+
+
+def _turn_snippet(text: str, max_words: int = 45) -> str:
+    body_lines = [
+        ln.strip()
+        for ln in text.strip().splitlines()
+        if ln.strip() and not _STANCE_LINE_PREFIX_RE.match(ln.strip())
+    ]
+    return enforce_one_sentence(" ".join(body_lines), max_words=max_words)
+
+
+def synthesize_deadlock_from_turns(
+    round_turns: list[TurnRecord],
+    latest_stances: dict[str, Stance],
+    required_seats: list[str],
+) -> DeadlockResolution:
+    """
+    Zero-LLM-call deterministic Majority vs. Minority synthesis when a round ends
+    with an unresolved `BLOCK` or missing stance tag (saves 3 full model calls).
+    """
+    latest_by_seat: dict[str, TurnRecord] = {}
+    for t in round_turns:
+        latest_by_seat[t.peer_seat] = t
+
+    ballots: list[DeadlockBallot] = []
+    supporting: list[DeadlockBallot] = []
+    dissenting: list[DeadlockBallot] = []
+
+    for seat in required_seats:
+        st = latest_stances.get(seat, Stance.NONE)
+        turn = latest_by_seat.get(seat)
+        summary = _turn_snippet(turn.content) if turn else "No position recorded."
+        label = "Endorsed/Caveat Position" if st in (Stance.ENDORSE, Stance.CONCERN) else f"Dissent ({st.value})"
+        b = DeadlockBallot(voter_seat=seat, preferred_seat_or_option=label, rationale=summary)
+        ballots.append(b)
+        if st in (Stance.ENDORSE, Stance.CONCERN):
+            supporting.append(b)
+        else:
+            dissenting.append(b)
+
+    if supporting and len(supporting) >= len(dissenting):
+        maj_group, min_group = supporting, dissenting
+        maj_label = f"Majority Position ({len(maj_group)}/{len(ballots)} peers)"
+    else:
+        maj_group, min_group = dissenting, supporting
+        maj_label = f"Unresolved Split ({len(maj_group)}/{len(ballots)} peers)"
+
+    maj_summary = f"{maj_label}: " + " ".join(f"[{b.voter_seat}] {b.rationale}" for b in maj_group)
+    min_summary = (
+        " ".join(f"[{b.voter_seat} — {latest_stances.get(b.voter_seat, Stance.NONE).value}] {b.rationale}" for b in min_group)
+        if min_group
+        else "None."
+    )
+    tally = dict(Counter(b.preferred_seat_or_option for b in ballots))
+    return DeadlockResolution(
+        deadlocked=True,
+        majority_recommendation=maj_summary,
+        minority_opinion=min_summary,
+        ballots=ballots,
+        tally=tally,
     )
 
 

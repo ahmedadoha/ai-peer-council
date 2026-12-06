@@ -38,7 +38,7 @@ def run_doctor() -> int:
 
 def run_scoreboard() -> int:
     cfg = load_config()
-    ledger = CouncilLedger(cfg.db_path, cfg.sessions_dir)
+    ledger = CouncilLedger(cfg.db_path)
     seats = [p.seat for p in cfg.active_peers()]
     print(ledger.format_scoreboard_markdown(seats))
     return 0
