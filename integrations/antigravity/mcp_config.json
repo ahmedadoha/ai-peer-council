@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ai-peer-council": {
+      "command": "__PYTHON_EXE__",
+      "args": ["-m", "council", "mcp"],
+      "env": {
+        "PYTHONPATH": "__REPO_ROOT__",
+        "COUNCIL_REPO_ROOT": "__REPO_ROOT__"
+      }
+    }
+  }
+}

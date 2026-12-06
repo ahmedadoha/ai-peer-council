@@ -1,0 +1,67 @@
+"""CLI entrypoint: `python -m council doctor | scoreboard | mcp`."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from council.config import load_config
+from council.ledger import CouncilLedger
+from council.orchestrator import CouncilOrchestrator
+
+
+def run_doctor() -> int:
+    cfg = load_config()
+    orch = CouncilOrchestrator(repo_root=cfg.repo_root)
+    print(f"=== {cfg.council_name} — Healthcheck ===")
+    print(f"Repo Root : {cfg.repo_root}")
+    print(f"Config    : {cfg.repo_root / 'council.config.json'}")
+    print(f"Ledger DB : {cfg.db_path}")
+    print(
+        f"Budget    : {cfg.default_budget.max_words_per_turn} words/turn, "
+        f"{cfg.default_budget.max_exchanges_per_round} exchanges/round, "
+        f"{cfg.default_budget.max_words_per_round} words/round "
+        f"(soft warning @ {int(cfg.default_budget.soft_warning_ratio * 100)}%)"
+    )
+    print("\nConfigured Council Peers:")
+    all_ready = True
+    for peer in cfg.active_peers():
+        adapter = orch._default_adapter_factory(peer, cfg)
+        ok, detail = adapter.healthcheck()
+        badge = "[OK]     " if ok else "[MISSING]"
+        if not ok:
+            all_ready = False
+        print(f"  {badge} {peer.seat:<10} (adapter={peer.adapter:<13} model={peer.model}) -> {detail}")
+
+    return 0 if all_ready else 1
+
+
+def run_scoreboard() -> int:
+    cfg = load_config()
+    ledger = CouncilLedger(cfg.db_path, cfg.sessions_dir)
+    seats = [p.seat for p in cfg.active_peers()]
+    print(ledger.format_scoreboard_markdown(seats))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m council", description="Multi-Agent Council CLI")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("doctor", help="Check configured council peers, CLI binaries, and API keys")
+    sub.add_parser("scoreboard", help="Display all-time council MVP standings")
+    sub.add_parser("mcp", help="Run the Stdio JSON-RPC 2.0 MCP server")
+
+    args = parser.parse_args(argv)
+    if args.command == "scoreboard":
+        return run_scoreboard()
+    if args.command == "mcp":
+        from council.mcp_server import run_stdio_server
+
+        run_stdio_server()
+        return 0
+    return run_doctor()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
