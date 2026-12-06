@@ -54,7 +54,9 @@ Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](file:///C:/R
 - [x] Implement and run `install.py --all` across Antigravity, Claude Code/Desktop, and VS Code.
 - [x] Write `README.md` documenting setup, model customization in `council.config.json`, and multi-IDE usage.
 - [x] Install `gh` (`2.106.1`) and native `claude` CLI (`2.1.337`) on Windows 11.
-- [/] Authenticate `gh` to create/push `ai-peer-council` on GitHub + configure Gemini/ChatGPT API keys & `claude auth login`.
+- [x] Authenticate `gh` and create/push private GitHub repo `https://github.com/ahmedadoha/ai-peer-council`.
+- [x] Configure & verify live `GEMINI_API_KEY` (`gemini-3.1-pro-preview`) and `GROQ_API_KEY` (`openai/gpt-oss-120b`) with workspace sandbox tool calling (`python -m council doctor` 3/3 `[OK]`).
+- [/] Complete one-time `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` in PowerShell for Claude subscription OAuth.
 
 ---
 

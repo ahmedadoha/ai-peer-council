@@ -23,11 +23,11 @@
     },
     {
       "seat": "ChatGPT",
-      "display_name": "ChatGPT",
+      "display_name": "ChatGPT (gpt-oss-120b)",
       "adapter": "openai_compat",
-      "model": "gpt-4.1",
-      "base_url": "https://api.openai.com/v1",
-      "api_key_env": "OPENAI_API_KEY",
+      "model": "openai/gpt-oss-120b",
+      "base_url": "https://api.groq.com/openai/v1",
+      "api_key_env": "GROQ_API_KEY",
       "enabled": true
     },
     {
