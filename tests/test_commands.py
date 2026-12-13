@@ -63,7 +63,30 @@ class TestCommands(unittest.TestCase):
     def test_resolve_seat_aliases(self) -> None:
         self.assertEqual(resolve_seat_name("sonnet", SEATS), "Claude")
         self.assertEqual(resolve_seat_name("@openai", SEATS), "ChatGPT")
+        self.assertEqual(resolve_seat_name("codex", SEATS), "ChatGPT")
         self.assertEqual(resolve_seat_name("Gemini", SEATS), "Gemini")
+
+    def test_per_session_model_overrides_and_exclusions(self) -> None:
+        parsed = parse_owner_input(
+            "Review auth architecture /gpt gpt-6.2-sol /model claude=opus /exclude gemini /novote",
+            SEATS,
+        )
+        self.assertTrue(parsed.has_novote)
+        self.assertEqual(parsed.cleaned_text, "Review auth architecture")
+        self.assertEqual(
+            parsed.model_overrides,
+            {"ChatGPT": "gpt-6.2-sol", "Claude": "opus"},
+        )
+        self.assertEqual(parsed.excluded_seats, ["Gemini"])
+
+        # Ensure URL paths containing /gpt or /claude are never mistaken for slash commands
+        url_input = parse_owner_input("Check https://example.com/gpt/docs for API details", SEATS)
+        self.assertEqual(url_input.model_overrides, {})
+        self.assertEqual(url_input.cleaned_text, "Check https://example.com/gpt/docs for API details")
+
+        multi_skip = parse_owner_input("Quick check /skip codex,claude", SEATS)
+        self.assertEqual(multi_skip.excluded_seats, ["ChatGPT", "Claude"])
+        self.assertEqual(multi_skip.cleaned_text, "Quick check")
 
 
 if __name__ == "__main__":

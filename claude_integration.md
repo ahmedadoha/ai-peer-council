@@ -50,5 +50,7 @@ In `C:\Repos\ai-peer-council\council.config.json`, the **Claude** council seat i
 }
 ```
 
-- Every time a Council meeting starts, `CLISubprocessAdapter` runs `claude.exe` in your active `workspace_path` with **strictly read-only tools** (`Read,Glob,Grep`).
-- You can switch `"model"` between `"sonnet"` and `"opus"` anytime in `council.config.json` with zero restart.
+- Every time a Council meeting starts, `CLISubprocessAdapter` runs `claude.exe` in your active `workspace_path` with **strictly read-only tools** (`Read,Glob,Grep`), `--no-session-persistence`, and `--disallowedTools "mcp__*"` (plus `CLAUDECODE` automatically unset in the child process so summoning the council *inside* **Claude Code** works with zero nested-session conflicts).
+- **Per-Session Model Override:** Switch `"model"` between `"sonnet"` and `"opus"` anytime in `council.config.json`, or override on the fly for a single session by asking the Moderator (*"use opus for Claude"*) or adding `/claude opus` in your opening prompt.
+- **Automatic Exclusion If Subscription Expires:** If your Claude subscription is inactive or `claude.exe` fails to respond (and `fallback_on_runtime_error` is `false`), the Orchestrator automatically excludes the `Claude` seat for that session and continues smoothly with your remaining active council models (`Gemini` + `ChatGPT`).
+

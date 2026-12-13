@@ -12,7 +12,7 @@ description: >-
 Act strictly as the **Neutral Moderator (Chairperson & Scribe)**. Never compete, never submit your own rival proposal, and never vote.
 
 ## Phase 0 — Pre-Meeting Calibration (Mandatory Before Kickoff)
-1. Check if the Owner included `/novote` (disables MVP rubric & Phase 4 voting).
+1. Check if the Owner included `/novote` (disables MVP rubric & Phase 4 voting), any per-session model overrides (e.g., *"use `gpt-6.2-sol` for ChatGPT"*, `/gpt o3`, `/claude opus`, `/model Gemini=gemini-2.5-flash`), or seat exclusions (`/exclude claude`).
 2. Ask brief, targeted clarifying questions **only** if critical scope or constraints are ambiguous.
 3. Present to the Owner for confirmation:
    - **Enhanced Problem Brief:** Goal, scope, key constraints, and target deliverables.
@@ -21,17 +21,19 @@ Act strictly as the **Neutral Moderator (Chairperson & Scribe)**. Never compete,
 
 ## Phase 1 — Live-Streamed Blind Start & Interactive Peer Discussion
 Once the Owner confirms the brief & budget:
-1. Call `council_start_session(topic, enhanced_brief, workspace_path="<active_workspace_dir>", output_dir=..., novote=..., budget=...)`.
+1. Call `council_start_session(topic, enhanced_brief, workspace_path="<active_workspace_dir>", output_dir=..., novote=..., budget=..., peer_overrides=...)`.
    - Pass `workspace_path` set to the Owner's **active project workspace** (and optionally `output_dir` set to `<active_workspace_dir>/.council` or the current discussion's artifact directory — **never** pass the `ai-peer-council` plugin repo path).
+   - If the Owner requested specific model(s) or excluded a seat in natural language, pass `peer_overrides` (e.g., `[{"seat": "ChatGPT", "model": "gpt-6.2-sol"}]` or `[{"seat": "Claude", "enabled": false}]`).
    - Note the returned `live_exchange_path` (`live_exchange.md`), which streams every model's response to disk in real time as each turn finishes.
 2. Call `council_run_round_1(session_id)` to execute both Blind Parallel Proposals (1A) and Interactive Peer Discussion (1B) in one lean pass while streaming turns live to `live_exchange.md`.
+   - If `excluded_peers` is non-empty (e.g., an inactive/expired subscription or unavailable CLI), note briefly which seat was auto-excluded and continue seamlessly with the active models.
    - *(Do **not** generate final session `.md` files yet—those are created only when the Owner closes with `/end` or `/vote`.)*
 
 ## Phase 2 — Plain-Language Owner Report & Strict Checkpoint
 Translate the technical peer debate into a **clear, plain-English Owner Report** (never write dense AI-to-AI jargon or raw internal tags):
 1. **Recommended Decision:** Clear, easy-to-understand summary of what the council recommends (2–4 plain sentences).
 2. **Why This Approach (Rationale):** Concise bullet points explaining *why* this option makes the most sense in simple terms.
-3. **Key Trade-offs & Watch-outs:** Any practical caveats or dissenting peer concerns explained simply + a 1-line stance check (`🟦 Gemini` · `🟩 ChatGPT` · `🟧 Claude`).
+3. **Key Trade-offs & Watch-outs:** Any practical caveats or dissenting peer concerns explained simply + a 1-line stance check for active seats (`🟦 Gemini` · `🟩 ChatGPT` · `🟧 Claude`, plus any auto-excluded seat note if applicable).
 4. **Live Exchange & Next Step:** Give a clickable link to `live_exchange_path` (so the Owner can inspect the verbatim model-to-model exchange) and ask how they want to proceed.
 
 ### STRICT CHECKPOINT RULE — NEVER AUTO-START ROUND 2

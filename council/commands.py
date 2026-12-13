@@ -1,9 +1,9 @@
-"""Deterministic parser for Owner commands, @Model routing, stances, and sentence limits."""
+"""Deterministic parser for Owner commands, @Model routing, model overrides, exclusions, and stances."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import re
-from dataclasses import dataclass
 
 from council.models import Stance
 
@@ -28,6 +28,22 @@ _WINNER_PHRASE_RE = re.compile(
     r"\b(?:the\s+)?winner\s+is\s+@?([A-Za-z0-9_.\-]+)\b",
     re.IGNORECASE,
 )
+# Per-session model overrides:
+#   - `/model ChatGPT=gpt-6.2-sol` or `/model claude:opus` or `/model gemini gemini-2.5-flash`
+#   - `/gpt gpt-6.2-sol`, `/chatgpt o3`, `/codex gpt-6.2-astra`, `/claude opus`, `/gemini gemini-2.5-flash`
+_MODEL_KV_CMD_RE = re.compile(
+    r"(?<!\S)/model\s+@?([A-Za-z0-9_.\-]+)(?:\s*[=:]\s*|\s+)([A-Za-z0-9][A-Za-z0-9_.\-/:]*)",
+    re.IGNORECASE,
+)
+_SEAT_MODEL_SHORT_RE = re.compile(
+    r"(?<!\S)/(gpt|chatgpt|codex|openai|claude|anthropic|gemini|google)(?:\s*[=:]\s*|\s+)([A-Za-z0-9][A-Za-z0-9_.\-/:]*)",
+    re.IGNORECASE,
+)
+# Per-session peer exclusion: `/exclude claude` or `/skip codex,claude`
+_EXCLUDE_CMD_RE = re.compile(
+    r"(?<!\S)/(?:exclude|skip)\s+([@A-Za-z0-9_.\-,]+)",
+    re.IGNORECASE,
+)
 _AT_MENTION_RE = re.compile(r"^\s*@([A-Za-z0-9_.\-]+)[\s,:;\-]*(.+)$", re.DOTALL)
 
 # Explicit stance patterns (prioritizing structured stance tags over casual words)
@@ -50,10 +66,12 @@ class ParsedOwnerInput:
     override_winner: str | None = None
     target_peer: str | None = None
     peer_question: str | None = None
+    model_overrides: dict[str, str] = field(default_factory=dict)
+    excluded_seats: list[str] = field(default_factory=list)
 
 
 def resolve_seat_name(raw_name: str, known_seats: list[str] | None = None) -> str | None:
-    """Resolve a model/seat token (e.g. 'claude', 'gpt', 'Gemini') to canonical seat name."""
+    """Resolve a model/seat token (e.g. 'claude', 'gpt', 'codex', 'Gemini') to canonical seat name."""
     token = raw_name.strip().lstrip("@").rstrip(".,!?:;")
     if not token:
         return None
@@ -90,8 +108,31 @@ def parse_owner_input(text: str, known_seats: list[str] | None = None) -> Parsed
             if resolved:
                 override_winner = resolved
 
-    cleaned = _NOVOTE_RE.sub("", text).strip()
-    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    model_overrides: dict[str, str] = {}
+    for m in _MODEL_KV_CMD_RE.finditer(text):
+        seat = resolve_seat_name(m.group(1), known_seats)
+        model_val = m.group(2).strip().rstrip(".,;:")
+        if seat and model_val:
+            model_overrides[seat] = model_val
+
+    for m in _SEAT_MODEL_SHORT_RE.finditer(text):
+        seat = resolve_seat_name(m.group(1), known_seats)
+        model_val = m.group(2).strip().rstrip(".,;:")
+        if seat and model_val:
+            model_overrides[seat] = model_val
+
+    excluded_seats: list[str] = []
+    for m in _EXCLUDE_CMD_RE.finditer(text):
+        for raw_tok in m.group(1).split(","):
+            seat = resolve_seat_name(raw_tok, known_seats)
+            if seat and seat not in excluded_seats:
+                excluded_seats.append(seat)
+
+    cleaned = _NOVOTE_RE.sub("", text)
+    cleaned = _MODEL_KV_CMD_RE.sub("", cleaned)
+    cleaned = _SEAT_MODEL_SHORT_RE.sub("", cleaned)
+    cleaned = _EXCLUDE_CMD_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
 
     target_peer: str | None = None
     peer_question: str | None = None
@@ -111,6 +152,8 @@ def parse_owner_input(text: str, known_seats: list[str] | None = None) -> Parsed
         override_winner=override_winner,
         target_peer=target_peer,
         peer_question=peer_question,
+        model_overrides=model_overrides,
+        excluded_seats=excluded_seats,
     )
 
 

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+import uuid
 
 from council.adapters.base import PeerAdapter
 from council.adapters.mock import MockPeerAdapter
@@ -20,6 +20,7 @@ from council.commands import (
 from council.compression import compress_round_to_living_brief
 from council.config import CouncilConfig, load_config
 from council.formatting import (
+    append_live_notice,
     append_live_round_footer,
     append_live_section_header,
     append_live_turn,
@@ -63,7 +64,8 @@ AdapterFactory = Callable[[PeerConfig, CouncilConfig], PeerAdapter]
 class CouncilOrchestrator:
     """
     Deterministic Orchestrator for the Multi-Agent Council:
-    - Hot-reloads `council.config.json` on every new session.
+    - Hot-reloads `council.config.json` on every new session (+ per-session model overrides).
+    - Auto-excludes inactive, expired-subscription, or unresponsive peers pre-flight and at runtime.
     - Streams live peer turns immediately to `<active_workspace>/.council/live_exchange.md` (0 extra tokens).
     - Runs parallel Blind Round 1A fan-out (`asyncio.as_completed` live flush).
     - Tracks exact word & exchange limits (~80% soft warning + 100% hard stop).
@@ -101,13 +103,48 @@ class CouncilOrchestrator:
         if adapter_type == "cli":
             from council.adapters.cli_subprocess import CLISubprocessAdapter
 
-            return CLISubprocessAdapter(peer)
+            return CLISubprocessAdapter(peer, research_config=config.research)
         raise ValueError(f"Unsupported peer adapter '{peer.adapter}' for seat '{peer.seat}'")
 
     def _build_adapters(
         self, peers: list[PeerConfig], config: CouncilConfig
     ) -> dict[str, PeerAdapter]:
         return {p.seat: self._adapter_factory(p, config) for p in peers if p.enabled}
+
+    @staticmethod
+    def _normalize_peer_overrides(
+        raw_overrides: list[dict[str, Any]] | None,
+        known_seats: list[str],
+    ) -> list[dict[str, Any]]:
+        """Normalize seat aliases (e.g. 'gpt' -> 'ChatGPT', 'sonnet' -> 'Claude') in MCP peer_overrides."""
+        if not raw_overrides:
+            return []
+        normalized: list[dict[str, Any]] = []
+        for item in raw_overrides:
+            if not isinstance(item, dict) or "seat" not in item:
+                continue
+            entry = dict(item)
+            raw_seat = str(entry["seat"]).strip()
+            canonical = resolve_seat_name(raw_seat, known_seats) or raw_seat
+            entry["seat"] = canonical
+            normalized.append(entry)
+        return normalized
+
+    @staticmethod
+    def _effective_peer_model(peer: PeerConfig, adapter: PeerAdapter) -> str:
+        if peer.model and peer.model.strip():
+            return peer.model.strip()
+        label_fn = getattr(adapter, "effective_model_label", None)
+        if callable(label_fn):
+            return str(label_fn())
+        return "default"
+
+    def _resolve_winner_model_id(self, session_id: str, winner_peer: PeerConfig) -> str:
+        """Look up the actual model_id recorded in session turns (e.g. `codex-cli:gpt-6.2-sol`)."""
+        for t in reversed(self.ledger.get_turns(session_id)):
+            if t.peer_seat.lower() == winner_peer.seat.lower() and t.model_id:
+                return t.model_id
+        return winner_peer.model.strip() or "default"
 
     def start_session(
         self,
@@ -119,12 +156,66 @@ class CouncilOrchestrator:
         novote: bool = False,
         peer_overrides: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Initialize a new council session and open the live exchange Markdown stream."""
-        config = load_config(self.repo_root, peer_overrides=peer_overrides)
-        active_peers = config.active_peers()
-        known_seats = [p.seat for p in active_peers]
+        """
+        Initialize a new council session:
+        - Applies both MCP `peer_overrides` and inline topic overrides (`/gpt <model>`, `/exclude <peer>`).
+        - Runs pre-flight `healthcheck()` on enabled seats and auto-excludes inactive/unavailable peers.
+        - Opens `live_exchange.md` in the active workspace.
+        """
+        base_config = load_config(self.repo_root)
+        base_known_seats = [p.seat for p in base_config.peers]
+        parsed_topic = parse_owner_input(topic, base_known_seats)
 
-        parsed_topic = parse_owner_input(topic, known_seats)
+        combined_overrides = self._normalize_peer_overrides(peer_overrides, base_known_seats)
+        for seat, model_val in parsed_topic.model_overrides.items():
+            combined_overrides.append({"seat": seat, "model": model_val, "enabled": True})
+        for seat in parsed_topic.excluded_seats:
+            combined_overrides.append({"seat": seat, "enabled": False})
+
+        config = load_config(self.repo_root, peer_overrides=combined_overrides or None)
+        explicitly_disabled = {
+            str(ov["seat"]).lower()
+            for ov in combined_overrides
+            if ov.get("enabled") is False
+        }
+
+        excluded_peers: list[dict[str, str]] = []
+        healthy_peers: list[PeerConfig] = []
+        peer_summaries: list[dict[str, str]] = []
+
+        for peer in config.peers:
+            if not peer.enabled:
+                reason = (
+                    "Excluded for this session by Owner"
+                    if peer.seat.lower() in explicitly_disabled
+                    else "Disabled in configuration"
+                )
+                excluded_peers.append({"seat": peer.seat, "reason": reason})
+                continue
+
+            try:
+                adapter = self._adapter_factory(peer, config)
+                ok, detail = adapter.healthcheck()
+            except Exception as exc:
+                ok, detail = False, str(exc)
+
+            if not ok:
+                excluded_peers.append({"seat": peer.seat, "reason": detail})
+                continue
+
+            healthy_peers.append(peer)
+            peer_summaries.append(
+                {
+                    "seat": peer.seat,
+                    "model": self._effective_peer_model(peer, adapter),
+                    "adapter": peer.adapter,
+                }
+            )
+
+        if not healthy_peers:
+            reasons = "; ".join(f"{e['seat']}: {e['reason']}" for e in excluded_peers) or "no peers configured"
+            raise RuntimeError(f"Cannot start council session — no active peers are ready ({reasons}).")
+
         effective_novote = bool(novote or parsed_topic.has_novote)
         budget = BudgetConfig.from_dict(budget_dict) if budget_dict else config.default_budget
         ws = str(Path(workspace_path).resolve()) if workspace_path else str(Path.cwd())
@@ -146,12 +237,12 @@ class CouncilOrchestrator:
             novote=effective_novote,
             budget=budget,
             living_brief=living_brief,
-            peers=active_peers,
+            peers=healthy_peers,
             status=SessionStatus.ACTIVE,
             current_round=0,
         )
         self.ledger.create_session(session)
-        live_path = init_live_exchange_file(session)
+        live_path = init_live_exchange_file(session, excluded_peers=excluded_peers or None)
 
         return {
             "session_id": session.id,
@@ -161,11 +252,15 @@ class CouncilOrchestrator:
             "live_exchange_path": str(live_path),
             "novote": session.novote,
             "budget": session.budget.to_dict(),
-            "peers": [{"seat": p.seat, "model": p.model, "adapter": p.adapter} for p in active_peers],
+            "peers": peer_summaries,
+            "excluded_peers": excluded_peers,
         }
 
     async def run_round_1_blind(self, session_id: str) -> dict[str, Any]:
-        """Phase 1A: Simultaneous parallel blind initial proposals streamed to `live_exchange.md` as each finishes."""
+        """
+        Phase 1A: Simultaneous parallel blind initial proposals streamed to `live_exchange.md`.
+        Automatically excludes any peer that fails or does not respond (e.g., expired subscription).
+        """
         session = self._require_session(session_id)
         config = load_config(self.repo_root)
         adapters = self._build_adapters(session.peers, config)
@@ -174,7 +269,7 @@ class CouncilOrchestrator:
         append_live_section_header(
             session,
             "🔒 Round 1A — Independent Blind Proposals",
-            "*Running all council models in parallel with zero cross-visibility...*",
+            "*Running all active council models in parallel with zero cross-visibility...*",
         )
 
         prompt = build_round_1_blind_prompt(
@@ -183,43 +278,66 @@ class CouncilOrchestrator:
             max_words=session.budget.max_words_per_turn,
         )
 
-        async def _call_peer(peer: PeerConfig) -> TurnRecord:
-            sys_prompt = build_peer_system_prompt(
-                peer=peer,
-                all_seats=all_seats,
-                novote=session.novote,
-                max_words_per_turn=session.budget.max_words_per_turn,
-                has_workspace_tools=config.research.peer_workspace_read_only,
-            )
-            resp = await adapters[peer.seat].generate(
-                system_prompt=sys_prompt,
-                user_prompt=prompt,
-                workspace_path=session.workspace_path,
-                max_words=session.budget.max_words_per_turn,
-            )
-            cleaned_raw, _ = extract_and_strip_hidden_ballot(peer.seat, resp.content, all_seats)
-            capped_text, _ = truncate_to_word_limit(cleaned_raw, session.budget.max_words_per_turn)
-            stance = extract_stance(capped_text)
-            if stance == Stance.NONE:
-                stance = Stance.ENDORSE
-            return TurnRecord(
-                session_id=session.id,
-                round_number=1,
-                phase="round_1_blind",
-                peer_seat=peer.seat,
-                model_id=resp.model_id,
-                content=capped_text,
-                stance=stance,
-                word_count=count_words(capped_text),
-            )
+        async def _call_peer_safe(peer: PeerConfig) -> tuple[PeerConfig, TurnRecord | None, str | None]:
+            try:
+                sys_prompt = build_peer_system_prompt(
+                    peer=peer,
+                    all_seats=all_seats,
+                    novote=session.novote,
+                    max_words_per_turn=session.budget.max_words_per_turn,
+                    has_workspace_tools=config.research.peer_workspace_read_only,
+                )
+                resp = await adapters[peer.seat].generate(
+                    system_prompt=sys_prompt,
+                    user_prompt=prompt,
+                    workspace_path=session.workspace_path,
+                    max_words=session.budget.max_words_per_turn,
+                )
+                cleaned_raw, _ = extract_and_strip_hidden_ballot(peer.seat, resp.content, all_seats)
+                if not cleaned_raw.strip():
+                    raise RuntimeError(f"Peer '{peer.seat}' returned an empty proposal.")
+                capped_text, _ = truncate_to_word_limit(cleaned_raw, session.budget.max_words_per_turn)
+                stance = extract_stance(capped_text)
+                if stance == Stance.NONE:
+                    stance = Stance.ENDORSE
+                turn = TurnRecord(
+                    session_id=session.id,
+                    round_number=1,
+                    phase="round_1_blind",
+                    peer_seat=peer.seat,
+                    model_id=resp.model_id,
+                    content=capped_text,
+                    stance=stance,
+                    word_count=count_words(capped_text),
+                )
+                return peer, turn, None
+            except Exception as exc:
+                return peer, None, str(exc).strip()[:240] or "Peer failed to respond"
 
-        # Launch all peers simultaneously, streaming each turn to disk the instant it finishes
-        tasks = [asyncio.create_task(_call_peer(p)) for p in session.peers]
+        tasks = [asyncio.create_task(_call_peer_safe(p)) for p in session.peers]
         turns_by_seat: dict[str, TurnRecord] = {}
+        excluded_in_round: list[dict[str, str]] = []
+
         for finished in asyncio.as_completed(tasks):
-            turn_rec = await finished
-            turns_by_seat[turn_rec.peer_seat] = turn_rec
-            append_live_turn(session, turn_rec)
+            peer, turn_rec, err_msg = await finished
+            if err_msg is not None or turn_rec is None:
+                reason = err_msg or "Unresponsive peer"
+                excluded_in_round.append({"seat": peer.seat, "reason": reason})
+                append_live_notice(
+                    session,
+                    f"**{peer.seat}** excluded from this session (not responding / inactive: `{reason}`)",
+                )
+            else:
+                turns_by_seat[turn_rec.peer_seat] = turn_rec
+                append_live_turn(session, turn_rec)
+
+        if excluded_in_round:
+            failed_seats = {e["seat"].lower() for e in excluded_in_round}
+            session.peers = [p for p in session.peers if p.seat.lower() not in failed_seats]
+
+        if not turns_by_seat:
+            reasons = "; ".join(f"{e['seat']}: {e['reason']}" for e in excluded_in_round)
+            raise RuntimeError(f"All council peers failed to respond in Round 1A ({reasons}).")
 
         # Record in deterministic seat order for DB & prompts
         blind_turns = [turns_by_seat[p.seat] for p in session.peers if p.seat in turns_by_seat]
@@ -234,6 +352,7 @@ class CouncilOrchestrator:
             "round_number": 1,
             "phase": "round_1_blind",
             "live_exchange_path": str(live_exchange_path(session)),
+            "excluded_peers": excluded_in_round,
             "proposals": [
                 {
                     "seat": t.peer_seat,
@@ -252,9 +371,13 @@ class CouncilOrchestrator:
         """
         blind_res = await self.run_round_1_blind(session_id)
         chat_res = await self.run_interactive_round(session_id, round_number=1)
+        combined_excluded = list(blind_res.get("excluded_peers", [])) + list(
+            chat_res.get("excluded_peers", [])
+        )
         return {
             **chat_res,
             "blind_proposals": blind_res["proposals"],
+            "excluded_peers": combined_excluded,
         }
 
     async def run_interactive_round(
@@ -267,6 +390,7 @@ class CouncilOrchestrator:
         """
         Phase 1B / Phase 3: Interactive Peer Chat with:
         - Strict Owner confirmation guardrail for Round 2+ (prevents accidental Round 2 on clarifying questions)
+        - Automatic runtime exclusion of unresponsive/expired peers (adapting gracefully to 2 or 1 active peers)
         - Live per-turn Markdown streaming (`live_exchange.md`)
         - Secret ballot footer extraction & stripping (`HiddenVote` + `WinQuote`)
         - Mechanical word/turn budget tracking (~80% soft warning + 100% hard cutoff)
@@ -291,17 +415,14 @@ class CouncilOrchestrator:
         adapters = self._build_adapters(session.peers, config)
         all_seats = [p.seat for p in session.peers]
         tracker = RoundBudgetTracker(session.budget)
-
-        heading = (
-            "💬 Round 1B — Interactive Peer Discussion"
-            if r_num == 1
-            else f"💬 Round {r_num} — Interactive Peer Discussion"
-        )
-        subtitle = f"**Owner Steering:** {steering_prompt.strip()}" if steering_prompt else None
-        append_live_section_header(session, heading, subtitle)
+        excluded_in_round: list[dict[str, str]] = []
 
         prior_round_turns = (
-            self.ledger.get_turns(session.id, round_number=1, phase="round_1_blind")
+            [
+                t
+                for t in self.ledger.get_turns(session.id, round_number=1, phase="round_1_blind")
+                if t.peer_seat in all_seats
+            ]
             if r_num == 1
             else []
         )
@@ -309,90 +430,156 @@ class CouncilOrchestrator:
         latest_stances: dict[str, Stance] = {s: Stance.NONE for s in all_seats}
         soft_warnings_injected = 0
 
-        peer_idx = 0
-        completed_full_pass = False
-        while tracker.can_accept_turn():
-            peer = session.peers[peer_idx % len(session.peers)]
-            peer_idx += 1
-
-            warning_str = None
-            if tracker.should_inject_soft_warning:
-                warning_str = tracker.soft_warning_directive()
-                soft_warnings_injected += 1
-
-            allowed_turn_words = min(session.budget.max_words_per_turn, tracker.remaining_words)
-            eligible_others = [s for s in all_seats if s.lower() != peer.seat.lower()]
-
-            sys_prompt = build_peer_system_prompt(
-                peer=peer,
-                all_seats=all_seats,
-                novote=session.novote,
-                max_words_per_turn=allowed_turn_words,
-                has_workspace_tools=config.research.peer_workspace_read_only,
+        # If only 1 active peer remains (e.g. two other seats were excluded), skip self-debate in Round 1B
+        # while still allowing a single surviving peer to respond to Owner steering in Round 2+.
+        if len(session.peers) == 1 and r_num == 1 and prior_round_turns:
+            sole_seat = session.peers[0].seat
+            sole_stance = prior_round_turns[-1].stance
+            latest_stances[sole_seat] = sole_stance if sole_stance != Stance.NONE else Stance.ENDORSE
+            append_live_notice(
+                session,
+                f"Only **{sole_seat}** is active in this session — skipping multi-peer debate in Round 1B.",
             )
-            turn_prompt = build_interactive_turn_prompt(
-                round_number=r_num,
-                peer_seat=peer.seat,
-                living_brief=session.living_brief,
-                round_turns_so_far=prior_round_turns + interactive_turns,
-                max_words=allowed_turn_words,
-                steering_prompt=steering_prompt,
-                soft_warning_directive=warning_str,
-                novote=session.novote,
-                eligible_other_seats=eligible_others,
+        else:
+            heading = (
+                "💬 Round 1B — Interactive Peer Discussion"
+                if r_num == 1
+                else f"💬 Round {r_num} — Interactive Peer Discussion"
             )
+            subtitle = f"**Owner Steering:** {steering_prompt.strip()}" if steering_prompt else None
+            append_live_section_header(session, heading, subtitle)
 
-            # Give ~35 extra words of adapter headroom so secret footer lines are never cut off mid-sentence
-            resp = await adapters[peer.seat].generate(
-                system_prompt=sys_prompt,
-                user_prompt=turn_prompt,
-                workspace_path=session.workspace_path,
-                max_words=allowed_turn_words + (0 if session.novote else 40),
-            )
+            max_turns_this_round = 1 if len(session.peers) == 1 else session.budget.max_exchanges_per_round
+            peer_idx = 0
+            turns_attempted_in_pass = 0
+            completed_full_pass = False
 
-            # 1. Strip secret ballot lines BEFORE visible truncation, peer sharing, or live streaming
-            if not session.novote:
-                cleaned_visible, hidden_ballot = extract_and_strip_hidden_ballot(
-                    peer.seat, resp.content, all_seats
+            while tracker.can_accept_turn() and tracker.turns_used < max_turns_this_round and session.peers:
+                peer = session.peers[peer_idx % len(session.peers)]
+
+                warning_str = None
+                if tracker.should_inject_soft_warning and len(session.peers) >= 2:
+                    warning_str = tracker.soft_warning_directive()
+                    soft_warnings_injected += 1
+
+                allowed_turn_words = min(session.budget.max_words_per_turn, tracker.remaining_words)
+                eligible_others = [s for s in all_seats if s.lower() != peer.seat.lower()]
+                effective_novote = session.novote or len(eligible_others) == 0
+
+                sys_prompt = build_peer_system_prompt(
+                    peer=peer,
+                    all_seats=all_seats,
+                    novote=effective_novote,
+                    max_words_per_turn=allowed_turn_words,
+                    has_workspace_tools=config.research.peer_workspace_read_only,
                 )
-                if hidden_ballot is not None:
-                    self.ledger.upsert_mvp_ballot(session.id, hidden_ballot)
-            else:
-                cleaned_visible = resp.content
+                turn_prompt = build_interactive_turn_prompt(
+                    round_number=r_num,
+                    peer_seat=peer.seat,
+                    living_brief=session.living_brief,
+                    round_turns_so_far=prior_round_turns + interactive_turns,
+                    max_words=allowed_turn_words,
+                    steering_prompt=steering_prompt,
+                    soft_warning_directive=warning_str,
+                    novote=effective_novote,
+                    eligible_other_seats=eligible_others,
+                )
 
-            # 2. Enforce visible word cap and stance extraction on cleaned discussion text
-            recorded_text, used_words, _ = tracker.record_turn(
-                cleaned_visible, enforce_per_turn_cap=True
-            )
-            stance = extract_stance(cleaned_visible)
-            if stance != Stance.NONE:
-                latest_stances[peer.seat] = stance
+                try:
+                    # Give ~40 extra words of adapter headroom so secret footer lines are never cut off mid-sentence
+                    resp = await adapters[peer.seat].generate(
+                        system_prompt=sys_prompt,
+                        user_prompt=turn_prompt,
+                        workspace_path=session.workspace_path,
+                        max_words=allowed_turn_words + (0 if effective_novote else 40),
+                    )
+                    if not resp.content.strip():
+                        raise RuntimeError(f"Peer '{peer.seat}' returned an empty response.")
+                except Exception as exc:
+                    reason = str(exc).strip()[:240] or "Peer failed to respond"
+                    excluded_in_round.append({"seat": peer.seat, "reason": reason})
+                    append_live_notice(
+                        session,
+                        f"**{peer.seat}** excluded mid-round (not responding / inactive: `{reason}`)",
+                    )
+                    session.peers = [p for p in session.peers if p.seat != peer.seat]
+                    all_seats = [p.seat for p in session.peers]
+                    latest_stances.pop(peer.seat, None)
+                    prior_round_turns = [t for t in prior_round_turns if t.peer_seat in all_seats]
+                    self.ledger.update_session(session)
 
-            turn_rec = TurnRecord(
-                session_id=session.id,
-                round_number=r_num,
-                phase="interactive",
-                peer_seat=peer.seat,
-                model_id=resp.model_id,
-                content=recorded_text,
-                stance=stance,
-                word_count=used_words,
-            )
-            self.ledger.record_turn(turn_rec)
-            interactive_turns.append(turn_rec)
+                    if not session.peers:
+                        reasons = "; ".join(f"{e['seat']}: {e['reason']}" for e in excluded_in_round)
+                        raise RuntimeError(
+                            f"All council peers stopped responding during Round {r_num} ({reasons})."
+                        ) from exc
 
-            # 3. Flush immediately to live_exchange.md so Owner sees the turn right away
-            append_live_turn(session, turn_rec, turn_index=len(interactive_turns))
+                    if len(session.peers) == 1:
+                        sole_seat = session.peers[0].seat
+                        if latest_stances.get(sole_seat, Stance.NONE) == Stance.NONE:
+                            # Seed stance from latest interactive or blind turn if already spoken
+                            prior_for_sole = [
+                                t
+                                for t in (prior_round_turns + interactive_turns)
+                                if t.peer_seat == sole_seat and t.stance != Stance.NONE
+                            ]
+                            if prior_for_sole:
+                                latest_stances[sole_seat] = prior_for_sole[-1].stance
+                                break
+                        else:
+                            break
+                    continue
 
-            if peer_idx >= len(session.peers):
-                completed_full_pass = True
+                peer_idx += 1
+                turns_attempted_in_pass += 1
 
-            if completed_full_pass and all(latest_stances[s] == Stance.ENDORSE for s in all_seats):
-                break
+                # 1. Strip secret ballot lines BEFORE visible truncation, peer sharing, or live streaming
+                if not effective_novote:
+                    cleaned_visible, hidden_ballot = extract_and_strip_hidden_ballot(
+                        peer.seat, resp.content, all_seats
+                    )
+                    if hidden_ballot is not None:
+                        self.ledger.upsert_mvp_ballot(session.id, hidden_ballot)
+                else:
+                    cleaned_visible = resp.content
+
+                # 2. Enforce visible word cap and stance extraction on cleaned discussion text
+                recorded_text, used_words, _ = tracker.record_turn(
+                    cleaned_visible, enforce_per_turn_cap=True
+                )
+                stance = extract_stance(cleaned_visible)
+                if stance != Stance.NONE:
+                    latest_stances[peer.seat] = stance
+                elif len(session.peers) == 1:
+                    latest_stances[peer.seat] = Stance.ENDORSE
+
+                turn_rec = TurnRecord(
+                    session_id=session.id,
+                    round_number=r_num,
+                    phase="interactive",
+                    peer_seat=peer.seat,
+                    model_id=resp.model_id,
+                    content=recorded_text,
+                    stance=latest_stances[peer.seat] if stance == Stance.NONE else stance,
+                    word_count=used_words,
+                )
+                self.ledger.record_turn(turn_rec)
+                interactive_turns.append(turn_rec)
+
+                # 3. Flush immediately to live_exchange.md so Owner sees the turn right away
+                append_live_turn(session, turn_rec, turn_index=len(interactive_turns))
+
+                if turns_attempted_in_pass >= len(session.peers):
+                    completed_full_pass = True
+
+                if completed_full_pass and all(latest_stances[s] == Stance.ENDORSE for s in all_seats):
+                    break
 
         converged, convergence_note = evaluate_convergence(latest_stances, all_seats)
-        deadlock_res: DeadlockResolution | None = None
+        if len(all_seats) == 1 and converged:
+            convergence_note = f"Single active peer ({all_seats[0]}) recommendation"
 
+        deadlock_res: DeadlockResolution | None = None
         if not converged:
             deadlock_res = synthesize_deadlock_from_turns(
                 round_turns=prior_round_turns + interactive_turns,
@@ -442,6 +629,8 @@ class CouncilOrchestrator:
             "session_id": session.id,
             "round_number": r_num,
             "live_exchange_path": str(live_exchange_path(session)),
+            "active_peers": all_seats,
+            "excluded_peers": excluded_in_round,
             "converged": converged,
             "convergence_note": convergence_note,
             "stances": stances_dict,
@@ -488,7 +677,9 @@ class CouncilOrchestrator:
 
         resolved_seat = resolve_seat_name(target_peer, all_seats)
         if not resolved_seat:
-            raise ValueError(f"Unknown council peer '{target_peer}'. Active peers: {', '.join(all_seats)}")
+            raise ValueError(
+                f"Peer '{target_peer}' is not active in this session. Active peers: {', '.join(all_seats)}"
+            )
 
         peer = next(p for p in session.peers if p.seat == resolved_seat)
         adapter = self._adapter_factory(peer, config)
@@ -549,7 +740,7 @@ class CouncilOrchestrator:
         """
         Phase 4: Ultra-fast Blind MVP Vote Tally.
         - Uses hidden ballots (`HiddenVote` + `WinQuote`) already submitted by peers during discussion -> 0 LLM calls!
-        - Falls back to a lightweight tool-less call ONLY for specific peer(s) missing a valid hidden ballot.
+        - Gracefully skips if <2 active peers participated, and tolerates unresponsive peers on fallback vote calls.
         """
         session = self._require_session(session_id)
         if session.novote:
@@ -560,8 +751,25 @@ class CouncilOrchestrator:
             }
 
         all_seats = [p.seat for p in session.peers]
-        stored_ballots = self.ledger.get_mvp_ballots(session.id)
-        valid_by_voter = {b.voter_seat.lower(): b for b in stored_ballots if b.valid}
+        if len(all_seats) < 2:
+            return {
+                "session_id": session.id,
+                "status": "single_active_peer_no_vote",
+                "winner_seat": None,
+                "tally": {},
+                "ballots": [],
+                "message": "Fewer than 2 active peers participated; MVP voting skipped.",
+            }
+
+        active_lower = {s.lower() for s in all_seats}
+        stored_ballots = [
+            b for b in self.ledger.get_mvp_ballots(session.id) if b.voter_seat.lower() in active_lower
+        ]
+        valid_by_voter = {
+            b.voter_seat.lower(): b
+            for b in stored_ballots
+            if b.valid and b.voted_for_seat.lower() in active_lower
+        }
         quotes_by_seat = {
             b.voter_seat.lower(): b.win_quote
             for b in stored_ballots
@@ -595,13 +803,24 @@ class CouncilOrchestrator:
                         session_turns=all_turns,
                         retry_error=retry_err,
                     )
-                    # Note: workspace_path=None disables all file-research tools & agentic loops
-                    resp = await adapters[peer.seat].generate(
-                        system_prompt=sys_prompt,
-                        user_prompt=v_prompt,
-                        workspace_path=None,
-                        max_words=75,
-                    )
+                    try:
+                        # Note: workspace_path=None disables all file-research tools & agentic loops
+                        resp = await adapters[peer.seat].generate(
+                            system_prompt=sys_prompt,
+                            user_prompt=v_prompt,
+                            workspace_path=None,
+                            max_words=75,
+                        )
+                    except Exception:
+                        return MvpBallot(
+                            voter_seat=peer.seat,
+                            voted_for_seat="",
+                            justification="Peer did not respond during MVP vote.",
+                            valid=False,
+                            invalid_reason="peer_unresponsive",
+                            win_quote=quotes_by_seat.get(peer.seat.lower(), ""),
+                        )
+
                     self.ledger.record_turn(
                         TurnRecord(
                             session_id=session.id,
@@ -630,7 +849,14 @@ class CouncilOrchestrator:
                 if b.win_quote:
                     quotes_by_seat[b.voter_seat.lower()] = b.win_quote
 
-        ballots = self.ledger.get_mvp_ballots(session.id)
+        ballots = [
+            b for b in self.ledger.get_mvp_ballots(session.id) if b.voter_seat.lower() in active_lower
+        ]
+        for b in ballots:
+            if b.valid and b.voted_for_seat.lower() not in active_lower:
+                b.valid = False
+                b.invalid_reason = "candidate_excluded"
+
         # Keep deterministic seat order matching session.peers
         ballot_map = {b.voter_seat.lower(): b for b in ballots}
         ordered_ballots = [ballot_map[p.seat.lower()] for p in session.peers if p.seat.lower() in ballot_map]
@@ -657,7 +883,7 @@ class CouncilOrchestrator:
                 )
 
             session.winner_seat = winner_peer.seat
-            session.winner_model_id = winner_peer.model
+            session.winner_model_id = self._resolve_winner_model_id(session.id, winner_peer)
             session.win_source = WinSource.PEER_VOTE
             session.celebration_line = celebration
             self.ledger.update_session(session)
@@ -737,8 +963,9 @@ class CouncilOrchestrator:
                 adapter=adapter,
             )
 
+        winner_model_id = self._resolve_winner_model_id(session.id, peer)
         session.winner_seat = peer.seat
-        session.winner_model_id = peer.model
+        session.winner_model_id = winner_model_id
         session.win_source = win_src
         session.celebration_line = celebration
         session.status = SessionStatus.ACTIVE
@@ -748,7 +975,7 @@ class CouncilOrchestrator:
             "session_id": session.id,
             "status": "winner_awarded",
             "winner_seat": peer.seat,
-            "winner_model": peer.model,
+            "winner_model": winner_model_id,
             "win_source": win_src.value,
             "celebration_line": celebration,
         }
@@ -792,9 +1019,10 @@ class CouncilOrchestrator:
             output_dir=session.output_dir or None,
             council_repo_root=config.repo_root,
         )
-        all_seats = [p.seat for p in session.peers]
-        scoreboard_data = self.ledger.get_scoreboard(all_seats)
-        scoreboard_md = self.ledger.format_scoreboard_markdown(all_seats)
+        # Always include all configured seats in standings display even if one was excluded this session
+        standings_seats = [p.seat for p in config.peers] or [p.seat for p in session.peers]
+        scoreboard_data = self.ledger.get_scoreboard(standings_seats)
+        scoreboard_md = self.ledger.format_scoreboard_markdown(standings_seats)
 
         return {
             "session_id": session.id,
@@ -823,21 +1051,27 @@ class CouncilOrchestrator:
             "Respond with strictly ONE celebratory closing sentence (max 30 words)."
         )
         prompt = build_celebration_prompt(winner_peer.seat, highlights)
-        # Note: workspace_path=None prevents tool schema injection on celebration quote calls
-        resp = await adapter.generate(
-            system_prompt=sys_prompt,
-            user_prompt=prompt,
-            workspace_path=None,
-            max_words=35,
-        )
-        one_line = enforce_one_sentence(resp.content, max_words=30)
+        try:
+            # Note: workspace_path=None prevents tool schema injection on celebration quote calls
+            resp = await adapter.generate(
+                system_prompt=sys_prompt,
+                user_prompt=prompt,
+                workspace_path=None,
+                max_words=35,
+            )
+            one_line = enforce_one_sentence(resp.content, max_words=30)
+            model_id = resp.model_id
+        except Exception:
+            one_line = "Honored to collaborate with the council and deliver the best solution for the Owner!"
+            model_id = winner_peer.model or "default"
+
         self.ledger.record_turn(
             TurnRecord(
                 session_id=session.id,
                 round_number=max(1, session.current_round),
                 phase="celebration",
                 peer_seat=winner_peer.seat,
-                model_id=resp.model_id,
+                model_id=model_id,
                 content=one_line,
                 word_count=count_words(one_line),
             )

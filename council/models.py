@@ -81,6 +81,8 @@ class PeerConfig:
     cli_executable: str | None = None
     read_only_tools: list[str] = field(default_factory=lambda: ["Read", "Glob", "Grep"])
     fallback_adapter: str | None = None
+    fallback_model: str | None = None
+    fallback_on_runtime_error: bool = False
     enabled: bool = True
 
     @classmethod
@@ -97,6 +99,8 @@ class PeerConfig:
             cli_executable=data.get("cli_executable"),
             read_only_tools=list(data.get("read_only_tools", ["Read", "Glob", "Grep"])),
             fallback_adapter=data.get("fallback_adapter"),
+            fallback_model=data.get("fallback_model"),
+            fallback_on_runtime_error=bool(data.get("fallback_on_runtime_error", False)),
             enabled=bool(data.get("enabled", True)),
         )
 

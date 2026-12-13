@@ -112,18 +112,32 @@ def _append_and_flush(path: Path, text: str) -> None:
         fh.flush()
 
 
-def init_live_exchange_file(session: SessionRecord) -> Path:
+def _peer_model_display(model: str) -> str:
+    return model.strip() if model and model.strip() else "default"
+
+
+def init_live_exchange_file(
+    session: SessionRecord,
+    excluded_peers: list[dict[str, str]] | None = None,
+) -> Path:
     """Create or reset `live_exchange.md` when a new session starts."""
     path = live_exchange_path(session)
-    peers_line = " · ".join(f"{seat_badge(p.seat)} (`{p.model}`)" for p in session.peers)
-    header = "\n".join(
+    peers_line = " · ".join(
+        f"{seat_badge(p.seat)} (`{_peer_model_display(p.model)}`)" for p in session.peers
+    )
+    lines = [
+        f"# 🏛️ AI Peer Council — {session.topic}",
+        "",
+        "> 🟢 **Live Exchange Feed** — Keep this file open in a side tab to watch each model's turn appear live as it completes.",
+        "",
+        f"- **Session ID:** `{session.id}`",
+        f"- **Peers:** {peers_line}",
+    ]
+    if excluded_peers:
+        excl_line = "; ".join(f"**{e['seat']}** ({e['reason']})" for e in excluded_peers)
+        lines.append(f"- **Excluded / Inactive Seats:** {excl_line}")
+    lines.extend(
         [
-            f"# 🏛️ AI Peer Council — {session.topic}",
-            "",
-            "> 🟢 **Live Exchange Feed** — Keep this file open in a side tab to watch each model's turn appear live as it completes.",
-            "",
-            f"- **Session ID:** `{session.id}`",
-            f"- **Peers:** {peers_line}",
             f"- **Voting Mode:** `{'Collaborative (/novote)' if session.novote else 'Blind Peer Vote Enabled'}`",
             "",
             "## 📋 Problem Brief",
@@ -133,8 +147,14 @@ def init_live_exchange_file(session: SessionRecord) -> Path:
             "",
         ]
     )
-    path.write_text(header, encoding="utf-8")
+    path.write_text("\n".join(lines), encoding="utf-8")
     return path
+
+
+def append_live_notice(session: SessionRecord, message: str) -> None:
+    """Append an immediate warning/exclusion notice to `live_exchange.md`."""
+    path = live_exchange_path(session)
+    _append_and_flush(path, f"> ⚠️ {message.strip()}\n\n")
 
 
 def append_live_section_header(
@@ -216,7 +236,9 @@ def format_discussion_markdown(
     ballots: list[MvpBallot],
 ) -> str:
     """Build a clean, readable reference Markdown file of the entire council exchange."""
-    peers_line = " · ".join(f"{seat_badge(p.seat)} (`{p.model}`)" for p in session.peers)
+    peers_line = " · ".join(
+        f"{seat_badge(p.seat)} (`{_peer_model_display(p.model)}`)" for p in session.peers
+    )
     md: list[str] = [
         f"# 🏛️ Council Discussion — {session.topic}",
         "",

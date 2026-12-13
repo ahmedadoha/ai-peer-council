@@ -247,6 +247,104 @@ class TestOrchestratorE2E(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(Path(closed["discussion_path"]).is_file())
         self.assertTrue(Path(closed["proposal_prompt_path"]).is_file())
 
+    async def test_per_session_model_overrides_via_inline_flags_and_mcp_peer_overrides(self) -> None:
+        seen_models: dict[str, str] = {}
+
+        def responder(peer: PeerConfig, sys_p: str, user_p: str, call_num: int) -> str:
+            seen_models[peer.seat] = peer.model
+            return f"{peer.seat} running on {peer.model}.\nStance: ENDORSE"
+
+        orch = CouncilOrchestrator(
+            repo_root=self.root,
+            adapter_factory=lambda p, c: MockPeerAdapter(p, responder=responder),
+        )
+        started = orch.start_session(
+            topic="Compare queue designs /gpt gpt-6.2-sol",
+            enhanced_brief="Compare Redis Streams vs SQLite queue.",
+            workspace_path=str(self.workspace_dir),
+            peer_overrides=[{"seat": "sonnet", "model": "claude-opus-4"}],
+        )
+        self.assertEqual(started["topic"], "Compare queue designs")
+        peers_by_seat = {p["seat"]: p["model"] for p in started["peers"]}
+        self.assertEqual(peers_by_seat["ChatGPT"], "gpt-6.2-sol")
+        self.assertEqual(peers_by_seat["Claude"], "claude-opus-4")
+
+        await orch.run_round_1(started["session_id"])
+        self.assertEqual(seen_models["ChatGPT"], "gpt-6.2-sol")
+        self.assertEqual(seen_models["Claude"], "claude-opus-4")
+
+    async def test_runtime_auto_exclusion_when_one_or_two_subscriptions_expire(self) -> None:
+        """
+        Verifies that if Claude (or both Claude and ChatGPT/Codex) stops responding due to
+        an unrenewed subscription, the Orchestrator excludes the unresponsive seat(s),
+        logs a notice to live_exchange.md, and completes Round 1 + Voting + Closing cleanly.
+        """
+        # Case A: Claude fails in Round 1A (expired subscription) -> Gemini & ChatGPT complete 2-peer session
+        def one_expired_responder(peer: PeerConfig, sys_p: str, user_p: str, call_num: int) -> str:
+            if peer.seat == "Claude":
+                raise RuntimeError("Claude subscription inactive / auth expired")
+            other = "ChatGPT" if peer.seat == "Gemini" else "Gemini"
+            if "Interactive Peer Discussion" in user_p:
+                return (
+                    f"{peer.seat} agrees on the 2-peer architecture.\n"
+                    "Stance: ENDORSE\n"
+                    f"HiddenVote: ChatGPT | Strongest concrete design.\n"
+                    f"WinQuote: {peer.seat} is glad to help!"
+                )
+            return f"{peer.seat} blind proposal.\nStance: ENDORSE"
+
+        orch_2p = CouncilOrchestrator(
+            repo_root=self.root,
+            adapter_factory=lambda p, c: MockPeerAdapter(p, responder=one_expired_responder),
+        )
+        started_2p = orch_2p.start_session(
+            topic="Two-peer fallback test",
+            enhanced_brief="Test graceful degradation when Claude subscription expires.",
+            workspace_path=str(self.workspace_dir),
+        )
+        sid_2p = started_2p["session_id"]
+        r1_2p = await orch_2p.run_round_1(sid_2p)
+        self.assertEqual(len(r1_2p["blind_proposals"]), 2)
+        self.assertEqual(r1_2p["active_peers"], ["Gemini", "ChatGPT"])
+        self.assertEqual([e["seat"] for e in r1_2p["excluded_peers"]], ["Claude"])
+        self.assertTrue(r1_2p["converged"])
+
+        live_md = Path(started_2p["live_exchange_path"]).read_text(encoding="utf-8")
+        self.assertIn("**Claude** excluded from this session", live_md)
+
+        # Gemini voted for ChatGPT (valid); ChatGPT self-voted in helper above -> invalid, so ChatGPT wins 1-0!
+        vote_2p = await orch_2p.run_mvp_vote(sid_2p)
+        self.assertEqual(vote_2p["status"], "winner")
+        self.assertEqual(vote_2p["winner_seat"], "ChatGPT")
+        closed_2p = orch_2p.close_session(sid_2p, owner_summary="2-peer council completed cleanly.")
+        self.assertTrue(Path(closed_2p["discussion_path"]).is_file())
+
+        # Case B: Both Claude & ChatGPT fail -> single surviving peer (Gemini) delivers proposal & skips MVP vote
+        def two_expired_responder(peer: PeerConfig, sys_p: str, user_p: str, call_num: int) -> str:
+            if peer.seat in ("Claude", "ChatGPT"):
+                raise RuntimeError(f"{peer.seat} subscription expired")
+            return "Gemini solo resilient architecture proposal.\nStance: ENDORSE"
+
+        orch_1p = CouncilOrchestrator(
+            repo_root=self.root,
+            adapter_factory=lambda p, c: MockPeerAdapter(p, responder=two_expired_responder),
+        )
+        sid_1p = orch_1p.start_session(
+            topic="Single surviving peer test",
+            enhanced_brief="Verify 1-peer survival.",
+            workspace_path=str(self.workspace_dir),
+        )["session_id"]
+        r1_1p = await orch_1p.run_round_1(sid_1p)
+        self.assertEqual(r1_1p["active_peers"], ["Gemini"])
+        self.assertEqual(len(r1_1p["excluded_peers"]), 2)
+        self.assertTrue(r1_1p["converged"])
+        self.assertEqual(r1_1p["exchanges"], [])
+
+        vote_1p = await orch_1p.run_mvp_vote(sid_1p)
+        self.assertEqual(vote_1p["status"], "single_active_peer_no_vote")
+        closed_1p = orch_1p.close_session(sid_1p, owner_summary="Solo peer recommendation saved.")
+        self.assertTrue(Path(closed_1p["proposal_prompt_path"]).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

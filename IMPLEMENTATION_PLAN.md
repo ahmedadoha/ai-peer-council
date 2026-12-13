@@ -1,6 +1,6 @@
 # Implementation Plan: Multi-Agent Council (`ai-peer-council`)
 
-Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](file:///C:/Repos/ai-peer-council/MULTI_AGENT_COUNCIL_CONCEPT.md) as a chat-native, multi-host **MCP Server + Python Orchestrator + Plugin/Skill bundle** active across **Antigravity**, **Claude Code / Claude Desktop**, and **VS Code** from any workspace.
+Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](./MULTI_AGENT_COUNCIL_CONCEPT.md) as a chat-native, multi-host **MCP Server + Python Orchestrator + Plugin/Skill bundle** active across **Antigravity**, **ChatGPT Desktop (Codex)**, **Claude Code / Claude Desktop**, and **VS Code** from any workspace.
 
 > **Status Legend:** `- [x]` Done | `- [/]` Ongoing | `- [ ]` Pending
 
@@ -46,23 +46,32 @@ Implements the system specified in [MULTI_AGENT_COUNCIL_CONCEPT.md](file:///C:/R
 - [x] Implement `council/adapters/cli_subprocess.py` (`claude`, `codex`, `gemini` CLI adapter with UTF-8 stdin piping, auto-discovery of `~/.local/bin/claude.exe`, and `cwd=workspace_path`).
 - [x] Implement `council/__main__.py` (`python -m council doctor | scoreboard | mcp`).
 
-## Phase 4 — MCP Server, Multi-IDE Installer & GitHub Sync (DONE — AWAITING CREDENTIALS)
+## Phase 4 — MCP Server, Multi-IDE Installer & GitHub Sync (DONE)
 
-- [x] Implement `council/mcp_server.py` (JSON-RPC 2.0 Stdio MCP server exposing the 8 council tools).
+- [x] Implement `council/mcp_server.py` (JSON-RPC 2.0 Stdio MCP server exposing the council tools).
 - [x] Write and pass `tests/test_mcp_stdio.py`.
 - [x] Create host integration bundles under `integrations/antigravity/`, `integrations/claude/`, and `integrations/vscode/`.
 - [x] Implement and run `install.py --all` across Antigravity, Claude Code/Desktop, and VS Code.
 - [x] Write `README.md` documenting setup, model customization in `council.config.json`, and multi-IDE usage.
 - [x] Install `gh` (`2.106.1`) and native `claude` CLI (`2.1.337`) on Windows 11.
-- [x] Authenticate `gh` and create/push private GitHub repo `https://github.com/ahmedadoha/ai-peer-council`.
+- [x] Authenticate `gh` and create/push GitHub repo `https://github.com/ahmedadoha/ai-peer-council`.
 - [x] Configure & verify live `GEMINI_API_KEY` (`gemini-3.1-pro-preview`) and `GROQ_API_KEY` (`openai/gpt-oss-120b`) with workspace sandbox tool calling (`python -m council doctor` 3/3 `[OK]`).
 - [x] Complete one-time `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` in PowerShell for Claude subscription OAuth.
+
+## Phase 5 — ChatGPT Desktop (Codex), Multi-Host Native Moderator & Fault-Tolerant Peer Exclusion (DONE)
+
+- [x] Upgrade `council/adapters/cli_subprocess.py` to auto-discover Windows **ChatGPT Desktop (Codex)** bundled `codex.exe` (`%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`) and standalone Codex CLI (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`), run `codex exec --ephemeral --sandbox read-only --skip-git-repo-check`, auto-detect default model from `~/.codex/config.toml`, and verify `codex login status`.
+- [x] Add **Nested-Host Isolation Safeguards** (`CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` env stripping for `claude -p`, `--no-session-persistence`, `--disallowedTools "mcp__*"`, and `-c mcp_servers.<name>.enabled=false` for `codex exec`) so summoning inside Claude Code or ChatGPT Desktop never triggers nested-session errors or recursive MCP loading.
+- [x] Add **Dynamic Per-Session Model Overrides & Inline Exclusions** (`/gpt <model>`, `/claude <model>`, `/gemini <model>`, `/model <seat>=<model>`, `/exclude <seat>`, plus structured MCP `peer_overrides`).
+- [x] Implement **Automatic Pre-Flight & Runtime Peer Exclusion** in `council/orchestrator.py` so inactive, expired-subscription, or unresponsive models drop out cleanly (logging a notice to `live_exchange.md`) while the remaining 2 (or 1) active peers complete the session.
+- [x] Extend `install.py` with `--codex` (`~/.codex/config.toml` `tomllib`-validated `[mcp_servers.ai-peer-council]` + `integrations/codex/SKILL.md` installed to `~/.agents/skills/` and `~/.codex/skills/`) so the Council can be summoned natively in **Antigravity**, **ChatGPT Desktop (Codex)**, **Claude Code**, and **VS Code**.
+- [x] Switch default `ChatGPT` seat in `council.config.json` to Codex CLI (`"model": ""` using active ChatGPT Desktop default model, with binary-missing Groq fallback and `fallback_on_runtime_error: false`), add `codex_integration.md`, update all repo documentation, and expand automated unit/E2E tests.
 
 ---
 
 ## Verification Checklist
 
-- [x] Pass all 24 unit, sandbox, E2E, and MCP Stdio tests (`python -m unittest discover -s tests -v` — 24/24 OK).
-- [x] Verify `python install.py --status` shows `ACTIVE` across Antigravity, Claude Code, and VS Code.
-- [x] Run `python -m council doctor` — **3/3 Council Seats `[OK]`**.
-- [x] Run live 3-vendor parallel council smoke test (`Gemini 3.1 Pro` + `ChatGPT gpt-oss-120b` + `Claude Sonnet CLI` all reading workspace files concurrently).
+- [x] Pass all unit, sandbox, CLI adapter, fault-tolerance, TOML installer, E2E, and MCP Stdio tests (`python -m unittest discover -s tests -v`).
+- [x] Verify `python install.py --status` supports all 4 hosts: Antigravity, ChatGPT Desktop (Codex), Claude Code, and VS Code.
+- [x] Push verified code and updated documentation to `https://github.com/ahmedadoha/ai-peer-council`.
+

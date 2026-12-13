@@ -23,9 +23,14 @@
     },
     {
       "seat": "ChatGPT",
-      "display_name": "ChatGPT (gpt-oss-120b)",
-      "adapter": "openai_compat",
-      "model": "openai/gpt-oss-120b",
+      "display_name": "ChatGPT (Codex)",
+      "adapter": "cli",
+      "cli_provider": "codex",
+      "cli_executable": "codex",
+      "model": "",
+      "fallback_adapter": "openai_compat",
+      "fallback_model": "openai/gpt-oss-120b",
+      "fallback_on_runtime_error": false,
       "base_url": "https://api.groq.com/openai/v1",
       "api_key_env": "GROQ_API_KEY",
       "enabled": true
@@ -39,6 +44,7 @@
       "model": "sonnet",
       "read_only_tools": ["Read", "Glob", "Grep"],
       "fallback_adapter": "anthropic",
+      "fallback_on_runtime_error": false,
       "api_key_env": "ANTHROPIC_API_KEY",
       "enabled": true
     }

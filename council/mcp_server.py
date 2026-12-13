@@ -1,4 +1,4 @@
-"""Pure-Python Stdio JSON-RPC 2.0 MCP Server for Antigravity, Claude Code, and VS Code."""
+"""Pure-Python Stdio JSON-RPC 2.0 MCP Server for Antigravity, ChatGPT Desktop (Codex), Claude Code, and VS Code."""
 
 from __future__ import annotations
 
@@ -16,14 +16,22 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "name": "council_start_session",
         "description": (
-            "Initialize a new 3-model Multi-Agent Council session after Phase 0 calibration "
+            "Initialize a new Multi-Agent Council session after Phase 0 calibration "
             "once the Owner confirms the Enhanced Problem Brief and communication budget. "
-            "Immediately opens `live_exchange.md` in the active workspace so the Owner can watch turns live."
+            "Supports optional per-session model overrides or peer exclusions via `peer_overrides` "
+            "(or inline flags like `/gpt <model>`, `/claude <model>`, `/exclude <peer>` in `topic`), "
+            "auto-excludes any inactive/unauthenticated seats, and opens `live_exchange.md` in the active workspace."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "topic": {"type": "string", "description": "Original Owner topic (may contain /novote)."},
+                "topic": {
+                    "type": "string",
+                    "description": (
+                        "Original Owner topic (may contain `/novote`, `/gpt <model>`, "
+                        "`/model <seat>=<model>`, or `/exclude <peer>`)."
+                    ),
+                },
                 "enhanced_brief": {
                     "type": "string",
                     "description": "Clarified Enhanced Problem Brief confirmed by the Owner.",
@@ -54,8 +62,29 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 },
                 "peer_overrides": {
                     "type": "array",
-                    "description": "Optional one-off model overrides for this session.",
-                    "items": {"type": "object"},
+                    "description": (
+                        "Optional per-session model overrides or seat exclusions requested by the Owner "
+                        "(e.g., `[{\"seat\": \"ChatGPT\", \"model\": \"gpt-6.2-sol\"}]` or "
+                        "`[{\"seat\": \"Claude\", \"enabled\": false}]`)."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "seat": {
+                                "type": "string",
+                                "description": "Council seat or alias (e.g., 'ChatGPT', 'Claude', 'Gemini').",
+                            },
+                            "model": {
+                                "type": "string",
+                                "description": "Requested model ID override for this session.",
+                            },
+                            "enabled": {
+                                "type": "boolean",
+                                "description": "Set false to exclude this seat for this session.",
+                            },
+                        },
+                        "required": ["seat"],
+                    },
                 },
             },
             "required": ["topic", "enhanced_brief", "workspace_path"],

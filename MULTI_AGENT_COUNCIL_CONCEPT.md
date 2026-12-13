@@ -1,6 +1,6 @@
 # Multi-Agent Council — Concept & Requirements Specification (v2)
 
-> **Purpose:** Establish a structured, interactive "peer meeting room" where multiple AI models (e.g., Gemini, ChatGPT, Claude) collaborate, evaluate ideas honestly, conduct research, and converge on high-quality recommendations—with **you (the Owner)** always in control, right inside your preferred AI chat (e.g., Antigravity or Claude Code).
+> **Purpose:** Establish a structured, interactive "peer meeting room" where multiple AI models (e.g., Gemini, ChatGPT, Claude) collaborate, evaluate ideas honestly, conduct research, and converge on high-quality recommendations—with **you (the Owner)** always in control, right inside your preferred AI chat (**Google Antigravity**, **ChatGPT Desktop / Codex**, **Claude Code / Desktop**, or **VS Code**).
 
 ---
 
@@ -10,7 +10,7 @@
 - **Honesty First, Organic Convergence Preferred:** Honest evaluation and independent opinion outrank both agreement and disagreement. Models should never fake consensus just to be polite, nor manufacture conflict just to debate. The ideal outcome is **genuine convergence**—either one model persuades the others with stronger reasoning, or the peers co-create an improved solution everyone endorses.
 - **Blind Start, Interactive Peer Chat:** Round 1 opens with independent, blind proposals to eliminate anchoring, then transitions into a live, short-turn chat to refine ideas and arbitrate facts.
 - **Fact-Grounded, Low-Token Efficiency:** Zero filler, no empty praise, no repetition, and explicit separation between verified facts and unchecked assumptions.
-- **Human-in-the-Loop Steering:** You calibrate the problem upfront, control whether MVP voting is enabled (`/novote` to opt out), steer or question specific models between rounds, and decide when to conclude.
+- **Human-in-the-Loop Steering:** You calibrate the problem upfront, control whether MVP voting is enabled (`/novote` to opt out), optionally override peer models per session (`/gpt <model>`, `/claude <model>`, `/model <seat>=<model>`), steer or question specific models between rounds, and decide when to conclude.
 
 ---
 
@@ -18,10 +18,10 @@
 
 | Role | Who | Responsibilities |
 | :--- | :--- | :--- |
-| **Owner** | **You** | Sets the initial question (and optional `/novote` flag), confirms the clarified brief and budget limits, reviews round reports, asks follow-ups, steers between rounds, and ends/awards the meeting. |
-| **Orchestrator** | **Deterministic Script / MCP Bridge** | Runs mechanical bookkeeping reliably in code:<br>• Tracks exact word/token counts and exchange limits.<br>• Injects an ~80% soft-warning before limits hit and enforces the 100% hard stop.<br>• Executes parallel blind Round 1 fan-out and blind simultaneous MVP voting.<br>• Parses commands (`/novote`, `/vote`, `/end`, `/ai_winner`, `@Model`).<br>• Compresses round history and updates the persistent scoreboard file. |
-| **Moderator** | **Host Chat AI** *(Pure Facilitator — Non-Voting, Non-Competing)* | Acts strictly as a neutral Chairperson and Scribe inside your chat UI:<br>• Clarifies the Owner's question before kickoff and proposes budget limits.<br>• Wraps up rounds gracefully when the Orchestrator triggers the soft warning.<br>• Writes concise end-of-round reports.<br>• Answers general Owner questions (when no specific peer is addressed).<br>• **Never** submits competing proposals, **never** votes, and **cannot** win the MVP trophy. |
-| **Peers** | **3 Equal AI Models** *(e.g., Gemini, ChatGPT, Claude)* | Fresh, independent council instances spawned via API/CLI/MCP. Submit blind proposals, ask clarifying questions, run research, use stance tags (`ENDORSE`, `CONCERN`, `BLOCK`), vote on deadlocks, and (if enabled) vote for Session MVP. |
+| **Owner** | **You** | Sets the initial question (and optional `/novote`, model override, or `/exclude` flags), confirms the clarified brief and budget limits, reviews round reports, asks follow-ups, steers between rounds, and ends/awards the meeting. |
+| **Orchestrator** | **Deterministic Script / MCP Bridge** | Runs mechanical bookkeeping reliably in code:<br>• Tracks exact word/token counts and exchange limits.<br>• Injects an ~80% soft-warning before limits hit and enforces the 100% hard stop.<br>• Auto-excludes inactive, expired-subscription, or unresponsive peers pre-flight and at runtime so meetings continue seamlessly with the remaining active models.<br>• Executes parallel blind Round 1 fan-out and blind simultaneous MVP voting.<br>• Parses commands (`/novote`, `/vote`, `/end`, `/ai_winner`, `/gpt`, `/claude`, `/gemini`, `/model`, `/exclude`, `@Model`).<br>• Compresses round history and updates the persistent scoreboard file. |
+| **Moderator** | **Active Native Model of Your Host App** *(Antigravity → Gemini, ChatGPT Desktop → GPT, Claude Code → Claude, or VS Code — Pure Facilitator)* | Acts strictly as a neutral Chairperson and Scribe inside whichever app you summon the council from:<br>• Clarifies the Owner's question before kickoff and proposes budget limits.<br>• Wraps up rounds gracefully when the Orchestrator triggers the soft warning.<br>• Writes concise end-of-round reports.<br>• Answers general Owner questions (when no specific peer is addressed).<br>• **Never** submits competing proposals, **never** votes, and **cannot** win the MVP trophy. |
+| **Peers** | **Up to 3 Equal AI Models** *(Default: Gemini, ChatGPT via Codex CLI, Claude via Claude CLI)* | Fresh, isolated council instances spawned via API or subscription CLI (with recursive MCP loading and nested-session guards stripped). Submit blind proposals, run read-only workspace research, use stance tags (`ENDORSE`, `CONCERN`, `BLOCK`), vote on deadlocks, and (if enabled) vote for Session MVP. |
 
 ---
 
@@ -124,23 +124,23 @@ The 3 peers vote **simultaneously and blindly** on who delivered the most value 
 
 ---
 
-## 5. Implementation Architecture (Chat-Native)
+## 5. Implementation Architecture (Chat-Native Across All Hosts)
 
-Designed to run inside your daily AI chat (**Antigravity** or **Claude Code**) with zero separate web app required:
+Designed to run inside your daily AI chat (**Antigravity**, **ChatGPT Desktop / Codex**, **Claude Code**, or **VS Code**) with zero separate web app required, where the native active model of whichever app you open acts as the **Neutral Moderator**:
 
 ```text
 Owner (You)
-   ↕ natural chat (/novote, @Claude, follow-up questions, /vote, /end)
-Host Chat AI (Antigravity or Claude Code = Neutral Moderator)
-   ↕ invokes local MCP Server or Python Skill Script (Orchestrator)
-┌──────────────────────┬──────────────────────┬──────────────────────┐
-│   Peer 1 (Gemini)    │   Peer 2 (ChatGPT)   │   Peer 3 (Claude)    │
-│   API / CLI / Agent  │   OpenAI API / CLI   │ Anthropic API / CLI  │
-└──────────────────────┴──────────────────────┴──────────────────────┘
+   ↕ natural chat (/novote, /gpt <model>, /exclude <peer>, @Claude, /vote, /end)
+Host Chat AI (Active Native Model in Antigravity, ChatGPT Desktop, Claude Code, or VS Code = Neutral Moderator)
+   ↕ invokes local MCP Server (Fault-Tolerant Python Orchestrator)
+┌──────────────────────┬──────────────────────────┬──────────────────────────┐
+│   Peer 1 (Gemini)    │     Peer 2 (ChatGPT)     │     Peer 3 (Claude)      │
+│   Gemini REST API    │ Codex CLI (Subscription) │ Claude CLI (Subscription)│
+└──────────────────────┴──────────────────────────┴──────────────────────────┘
 ```
 
-- **Host Chat AI:** Owns user-facing conversation, Phase 0 calibration, Round Reports, and general Q&A.
-- **Local MCP Server / Python Orchestrator:** Owns parallel blind Round 1 execution, cross-vendor peer calls, word/turn tracking with 80% warnings, context compression, blind MVP voting, and scoreboard persistence.
+- **Host Chat AI:** Owns user-facing conversation, Phase 0 calibration, Round Reports, and general Q&A using the active model in the host app.
+- **Local MCP Server / Python Orchestrator:** Owns parallel blind Round 1 execution, isolated read-only CLI/API peer calls, automatic exclusion of inactive or expired-subscription models, word/turn tracking with 80% warnings, context compression, blind MVP voting, and scoreboard persistence.
 
 ---
 
@@ -149,9 +149,12 @@ Host Chat AI (Antigravity or Claude Code = Neutral Moderator)
 | Action | How You Do It | What Happens |
 | :--- | :--- | :--- |
 | **Start a topic** | Describe your question to the Moderator | Moderator clarifies → proposes budget → starts Blind Round 1 after your OK |
+| **Override peer model(s)** | Add `/gpt <model>`, `/claude <model>`, `/gemini <model>`, or `/model <seat>=<model>` (or ask naturally) | Runs that exact model ID for this session without editing `council.config.json` |
+| **Exclude a peer** | Add `/exclude <peer>` (or automatic if a subscription is inactive) | Skips that seat cleanly and runs the meeting with the remaining active models |
 | **Disable MVP voting** | Include `/novote` in your opening prompt | Runs in pure collaborative mode; skips MVP framing and Phase 4 voting |
-| **Ask general follow-up** | Ask a question without naming a peer | Neutral Moderator answers |
+| **Ask general follow-up** | Ask a question without naming a peer | Neutral Moderator answers (never auto-starts Round 2) |
 | **Ask specific peer** | Address a peer by name (e.g., `@ChatGPT ...`) | That specific peer answers directly |
-| **Continue discussion** | Give remarks/directions + request next round | Moderator compresses state and opens Round *N+1* |
-| **Hold MVP vote / End** | Type `/vote` or `/end` | Runs blind peer votes, congratulates winner (+ 1-line celebration), updates ledger |
+| **Continue discussion** | Give remarks/directions + explicitly request next round | Moderator compresses state and opens Round *N+1* |
+| **Hold MVP vote / End** | Type `/vote` or `/end` | Tallies blind peer votes, congratulates winner (+ 1-line celebration), updates ledger |
 | **Override / name winner** | Type `/ai_winner <model>` or *"the winner is ..."* | Owner directly awards the session win (overrides peer vote or breaks a draw) |
+

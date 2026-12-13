@@ -31,7 +31,8 @@ def run_doctor() -> int:
         badge = "[OK]     " if ok else "[MISSING]"
         if not ok:
             all_ready = False
-        print(f"  {badge} {peer.seat:<10} (adapter={peer.adapter:<13} model={peer.model}) -> {detail}")
+        model_label = orch._effective_peer_model(peer, adapter)
+        print(f"  {badge} {peer.seat:<10} (adapter={peer.adapter:<13} model={model_label}) -> {detail}")
 
     return 0 if all_ready else 1
 
