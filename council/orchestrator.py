@@ -10,7 +10,7 @@ import uuid
 
 from council.adapters.base import PeerAdapter
 from council.adapters.mock import MockPeerAdapter
-from council.budget import RoundBudgetTracker, count_words, truncate_to_word_limit
+from council.budget import RoundBudgetTracker, count_words, estimate_session, truncate_to_word_limit
 from council.commands import (
     enforce_one_sentence,
     extract_stance,
@@ -267,6 +267,7 @@ class CouncilOrchestrator:
         )
         set_live_status(session, "Ready. Waiting for Round 1 to start.")
 
+        estimate = estimate_session(len(healthy_peers), budget, effective_novote)
         return {
             "session_id": session.id,
             "topic": session.topic,
@@ -275,12 +276,13 @@ class CouncilOrchestrator:
             "live_exchange_path": str(live_path),
             "novote": session.novote,
             "budget": session.budget.to_dict(),
+            "estimate": estimate,
             "peers": peer_summaries,
             "excluded_peers": excluded_peers,
             "warnings": warnings,
             "moderator": self.host_name or None,
             "tell_the_owner": (
-                f"The council is about to run and may take a few minutes. To follow the conversation live, "
+                f"The council is about to run: {estimate['text']}. To follow the conversation live, "
                 f"open `{live_path}` in a side tab; it updates as each model finishes, and its Status line "
                 f"shows who is working now."
             ),

@@ -59,7 +59,7 @@ When summoned inside ChatGPT Desktop, **your active GPT model in the app acts as
 
 ## 3. Default Model vs. Per-Session Model Overrides
 
-In [`council.config.json`](./council.config.json), the `ChatGPT` seat uses `"model": ""` by default:
+In [`council.config.json`](../council.config.json), the `ChatGPT` seat uses `"model": ""` by default:
 
 ```json
 {

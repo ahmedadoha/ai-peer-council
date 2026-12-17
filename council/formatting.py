@@ -258,6 +258,37 @@ def cleanup_live_exchange_file(session: SessionRecord) -> None:
             pass
 
 
+def _session_minutes(session: SessionRecord) -> str:
+    try:
+        start = datetime.fromisoformat(session.created_at)
+        end = datetime.fromisoformat(session.closed_at) if session.closed_at else datetime.now(start.tzinfo)
+    except (TypeError, ValueError):
+        return ""
+    secs = max(0, int((end - start).total_seconds()))
+    return f"{secs // 60} min {secs % 60:02d} s" if secs >= 60 else f"{secs} s"
+
+
+def format_usage_lines(session: SessionRecord, turns: list[TurnRecord]) -> list[str]:
+    """Actual model calls and words per peer, from recorded turns (token counts are not reported by CLI peers)."""
+    stats: dict[str, list[int]] = {}
+    for t in turns:
+        row = stats.setdefault(t.peer_seat, [0, 0])
+        row[0] += 1
+        row[1] += t.word_count
+    if not stats:
+        return []
+    lines = [
+        f"  - {seat_badge(seat)}: {calls} call(s), {words} words"
+        for seat, (calls, words) in stats.items()
+    ]
+    total_calls = sum(c for c, _ in stats.values())
+    total_words = sum(w for _, w in stats.values())
+    duration = _session_minutes(session)
+    tail = f", session open {duration}" if duration else ""
+    lines.append(f"  - **Total:** {total_calls} call(s), {total_words} words{tail}")
+    return lines
+
+
 def format_discussion_markdown(
     session: SessionRecord,
     turns: list[TurnRecord],
@@ -286,6 +317,10 @@ def format_discussion_markdown(
         )
     if session.celebration_line:
         md.append(f"- **Winner Quote:** *\"{session.celebration_line}\"*")
+
+    usage = format_usage_lines(session, turns)
+    if usage:
+        md.extend(["", "- **Usage:**", *usage])
 
     md.extend(
         [
