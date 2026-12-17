@@ -11,6 +11,33 @@ from __future__ import annotations
 
 from council.models import LivingBrief, PeerConfig, TurnRecord
 
+# Built-in viewpoints. Any other `role` text in the config is used as written.
+ROLE_PRESETS: dict[str, str] = {
+    "skeptic": "Challenge assumptions, look for what could go wrong, and ask for evidence before accepting a claim.",
+    "security": "Review everything for security, privacy and abuse risks, and name the worst realistic attack.",
+    "cost": "Weigh money, time and maintenance effort; prefer the cheapest option that meets the goal.",
+    "builder": "Favour the simplest thing that can ship soon; flag over-engineering.",
+}
+
+ROLE_SUGGESTION = (
+    "Only one model is available, so this council has one seat and no debate. To get a real discussion from "
+    "one model, offer the Owner role seats (for example skeptic, security, cost). If they agree, call "
+    "`council_start_session` again with `roles` (e.g. [\"skeptic\", \"security\"])."
+)
+
+
+def role_instruction(role: str | None) -> str:
+    """One prompt line for a seat's role (empty when the seat has none)."""
+    if not role or not role.strip():
+        return ""
+    key = role.strip().lower()
+    detail = ROLE_PRESETS.get(key, role.strip())
+    return (
+        f"- **Your role: {key.title() if key in ROLE_PRESETS else role.strip()}.** {detail} "
+        "Argue from this angle, stay honest, and still endorse a better idea when you see one."
+    )
+
+
 _MVP_RUBRIC_TEMPLATE = """### Session MVP Rubric (Active for This Meeting)
 At the conclusion of this session, the {peer_count} peers will vote blindly (no self-voting) on who delivered the highest value to the Owner:
 1. **Primary Criterion:** Originating the core winning solution, delivering the highest-impact architectural/strategic improvement, or uncovering a decisive blind spot.
@@ -51,6 +78,9 @@ def build_peer_system_prompt(
         "- `[Assumed]` claims never override verified citations.",
         tools_line,
     ]
+    role_line = role_instruction(peer.role)
+    if role_line:
+        sections.extend(["", "### Your Role", role_line])
     if not novote:
         sections.extend(["", build_mvp_rubric_block(len(all_seats))])
     return "\n".join(sections)

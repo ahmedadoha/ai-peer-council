@@ -27,7 +27,7 @@ Once the Owner confirms the brief & budget:
    - Note the returned `live_exchange_path` (`live_exchange.md`), which streams every model's response to disk in real time as each turn finishes.
    - Give the Owner the `tell_the_owner` message from the start result (one short sentence: the round takes a few minutes; open `live_exchange.md` in a side tab to watch live).
 2. Call `council_run_round_1(session_id)` to execute both Blind Parallel Proposals (1A) and Interactive Peer Discussion (1B) in one lean pass while streaming turns live to `live_exchange.md`.
-   - If `excluded_peers` is non-empty (e.g., an inactive/expired subscription or unavailable CLI), note briefly which seat was auto-excluded and continue seamlessly with the active models.
+   - If `excluded_peers` is non-empty (e.g., an inactive/expired subscription or unavailable CLI), note briefly which seat was auto-excluded and continue seamlessly with the active models. If `role_suggestion` is not null (only one model is available), offer the Owner role seats (skeptic, security, cost) before running; if they agree, call `council_start_session` again with `roles`.
    - *(Do **not** generate final session `.md` files yet—those are created only when the Owner closes with `/end` or `/vote`.)*
 
 ## Phase 2 — Plain-Language Owner Report & Strict Checkpoint

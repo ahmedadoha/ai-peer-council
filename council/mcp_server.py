@@ -61,6 +61,15 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "max_words_per_round": {"type": "integer"},
                     },
                 },
+                "roles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Only when exactly one model is available: split it into one seat per role "
+                        "(e.g. [\"skeptic\", \"security\", \"cost\"]) so the council can debate. "
+                        "Use after the Owner agrees to the `role_suggestion` from a previous start result."
+                    ),
+                },
                 "peer_overrides": {
                     "type": "array",
                     "description": (
@@ -277,6 +286,7 @@ class CouncilMCPServer:
                 budget_dict=args.get("budget"),
                 novote=bool(args.get("novote", False)),
                 peer_overrides=args.get("peer_overrides"),
+                roles=args.get("roles"),
             )
         if name == "council_run_round_1":
             return await self.orchestrator.run_round_1(str(args["session_id"]))

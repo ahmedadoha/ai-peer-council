@@ -1,0 +1,62 @@
+{
+  "council_name": "AI Peer Council (one model, three roles)",
+  "peers": [
+    {
+      "seat": "Gemini",
+      "enabled": false
+    },
+    {
+      "seat": "ChatGPT",
+      "enabled": false
+    },
+    {
+      "seat": "Claude",
+      "enabled": false
+    },
+    {
+      "seat": "Claude-Builder",
+      "display_name": "Claude (Builder)",
+      "adapter": "cli",
+      "cli_provider": "claude",
+      "cli_executable": "claude",
+      "model": "sonnet",
+      "read_only_tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "role": "builder",
+      "enabled": true
+    },
+    {
+      "seat": "Claude-Skeptic",
+      "display_name": "Claude (Skeptic)",
+      "adapter": "cli",
+      "cli_provider": "claude",
+      "cli_executable": "claude",
+      "model": "sonnet",
+      "read_only_tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "role": "skeptic",
+      "enabled": true
+    },
+    {
+      "seat": "Claude-Security",
+      "display_name": "Claude (Security)",
+      "adapter": "cli",
+      "cli_provider": "claude",
+      "cli_executable": "claude",
+      "model": "sonnet",
+      "read_only_tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "role": "security",
+      "enabled": true
+    }
+  ]
+}

@@ -84,6 +84,7 @@ class PeerConfig:
     fallback_model: str | None = None
     fallback_on_runtime_error: bool = False
     enabled: bool = True
+    role: str | None = None  # optional viewpoint, e.g. "skeptic" (see prompts.ROLE_PRESETS)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PeerConfig:
@@ -102,6 +103,7 @@ class PeerConfig:
             fallback_model=data.get("fallback_model"),
             fallback_on_runtime_error=bool(data.get("fallback_on_runtime_error", False)),
             enabled=bool(data.get("enabled", True)),
+            role=(str(data["role"]).strip() or None) if data.get("role") else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
