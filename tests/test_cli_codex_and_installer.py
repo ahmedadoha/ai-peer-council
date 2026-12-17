@@ -125,17 +125,30 @@ class TestCodexAdapterAndInstaller(unittest.IsolatedAsyncioTestCase):
 
     async def test_codex_login_healthcheck_and_runtime_expired_subscription_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fake_codex = Path(tmp) / "fake_codex.sh"
-            fake_codex.write_text(
-                "#!/usr/bin/env bash\n"
-                'if [ "$1" = "login" ] && [ "$2" = "status" ]; then\n'
-                '  echo "Not logged in"\n'
-                "  exit 1\n"
-                "fi\n"
-                'echo "Subscription expired" >&2\n'
-                "exit 1\n",
-                encoding="utf-8",
-            )
+            if os.name == "nt":
+                fake_codex = Path(tmp) / "fake_codex.bat"
+                fake_codex.write_text(
+                    "@echo off\r\n"
+                    'if "%1"=="login" if "%2"=="status" (\r\n'
+                    "  echo Not logged in\r\n"
+                    "  exit /b 1\r\n"
+                    ")\r\n"
+                    "echo Subscription expired 1>&2\r\n"
+                    "exit /b 1\r\n",
+                    encoding="utf-8",
+                )
+            else:
+                fake_codex = Path(tmp) / "fake_codex.sh"
+                fake_codex.write_text(
+                    "#!/usr/bin/env bash\n"
+                    'if [ "$1" = "login" ] && [ "$2" = "status" ]; then\n'
+                    '  echo "Not logged in"\n'
+                    "  exit 1\n"
+                    "fi\n"
+                    'echo "Subscription expired" >&2\n'
+                    "exit 1\n",
+                    encoding="utf-8",
+                )
             fake_codex.chmod(fake_codex.stat().st_mode | stat.S_IEXEC)
 
             peer = PeerConfig(

@@ -92,7 +92,7 @@ class TestOrchestratorE2E(unittest.IsolatedAsyncioTestCase):
         sid = started["session_id"]
         live_path = Path(started["live_exchange_path"])
         self.assertTrue(live_path.is_file())
-        self.assertEqual(live_path.parent, self.workspace_dir / ".council")
+        self.assertEqual(live_path.parent.resolve(), (self.workspace_dir / ".council").resolve())
 
         # Merged Round 1 (1A Blind + 1B Interactive)
         r1 = await orch.run_round_1(sid)
