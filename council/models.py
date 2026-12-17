@@ -221,3 +221,4 @@ class SessionRecord:
     implementation_prompt: str | None = None
     created_at: str = ""
     closed_at: str | None = None
+    moderator: str = ""  # host app that moderates (from MCP clientInfo), e.g. "claude-code 2.1"

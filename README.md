@@ -30,7 +30,7 @@ Example: you open your project in Claude Code and type:
 
 1. **Clarify.** Your app's own model acts as a neutral **moderator**. It restates your question as a short brief and proposes a word budget. You reply *"Confirmed"* or adjust it.
 2. **Blind answers.** Gemini, ChatGPT and Claude read your project files (read-only) and each write a proposal at the same time, without seeing the others.
-3. **Short debate.** They take turns: critique, adopt better ideas, and tag their stance. You can watch it live in `.council/live_exchange.md`.
+3. **Short debate.** They take turns: critique, adopt better ideas, and tag their stance. You can watch it live: open `.council/live_exchange.md` in a side tab (see [Watching a session live](#watching-a-session-live)).
 4. **Plain summary.** The moderator gives you a plain-English summary: the recommendation, why, and the trade-offs. Nothing more runs until you say so.
 5. **Your call.** Ask a follow-up (`@Claude why not Postgres?`), request another round, or type `/end`.
 6. **Files saved** in `<your project>/.council/`:
@@ -54,7 +54,7 @@ flowchart LR
 | Role | Who | Job |
 | :--- | :--- | :--- |
 | **Owner** | You | Ask the question, confirm the brief, steer, decide when to stop. |
-| **Moderator** | Your host app's model (e.g. Claude inside Claude Code) | Clarifies, summarizes, routes your questions. Never proposes and never votes. |
+| **Moderator** | Your host app's model (e.g. Claude inside Claude Code) | Clarifies, summarizes, routes your questions. Never proposes and never votes. Its name is shown at the top of the session files, with a note when it shares a vendor with one of the peers. |
 | **Peers** | Up to 3 models (default: Gemini, ChatGPT, Claude) | Propose, debate, tag stances, and optionally vote for a session MVP. |
 | **Orchestrator** | This Python MCP server | Runs the rounds, enforces limits, drops unavailable models, saves results. |
 
@@ -91,6 +91,8 @@ Copy-Item .env.example .env    # then edit .env and fill in only the keys you us
 ```
 
 `.env` is gitignored, so your keys are never committed.
+
+**Want to see it first?** After cloning, run `python -m council demo`. It needs no keys and takes a few seconds. It plays a scripted session through the real engine and prints the two result files, so you can see what you would get.
 
 ### 2. Check which peers are ready
 
@@ -154,6 +156,7 @@ You can also just say these things in plain words, for example *"use opus for Cl
 
 | Command | What it does |
 | :--- | :--- |
+| `python -m council demo` | Runs a full scripted session with **no keys or CLIs** and shows the files a real session creates. Add `--out <folder>` to choose where they go. |
 | `python -m council doctor` | Checks config, keys, CLIs and sign-in status. |
 | `python -m council scoreboard` | Shows all-time MVP standings. |
 | `python -m council mcp` | Starts the MCP server (your app does this automatically). |
@@ -191,6 +194,18 @@ Peers and limits live in [`council.config.json`](./council.config.json). Changes
 
 ---
 
+## Watching a session live
+
+A round can take a few minutes, because each model is a separate call. To see what is going on:
+
+1. **Open `.council/live_exchange.md` in a side tab.** It is written as each model finishes, so it reads like a live chat. Its **Status** line near the top says who is working right now (for example *"turn 3/6: Claude is replying…"*) and when it last changed.
+2. **Your app may also show progress.** The council sends short progress messages ("Gemini proposed (1/3)"). Whether and how they appear depends on your host app.
+3. Your moderator is asked to tell you about the live file before a round starts.
+
+If a host cuts off long tool calls, call `council_run_round_1_blind` and then `council_run_interactive_chat` separately: each is shorter than the combined `council_run_round_1`. If your editor does not refresh the file by itself, reopen it or use *File > Revert File*.
+
+---
+
 ## Security and privacy
 
 - **Read-only.** Peers can read your project files but cannot change them. API peers get three read-only tools locked to your project folder. Claude runs with `Read, Glob, Grep` only, and Codex runs with `--sandbox read-only`.
@@ -207,7 +222,7 @@ Peers and limits live in [`council.config.json`](./council.config.json). Changes
 | :--- | :--- |
 | A peer says `[MISSING]` in `doctor` | Add its key to `.env`, or install and sign in to its CLI. |
 | A peer was "excluded" during a session | It wasn't signed in, timed out or returned nothing. The session continues with the others. Run `doctor`. |
-| Nothing happens for minutes | A round can take several minutes with CLI peers. Open `.council/live_exchange.md` to watch progress (better progress display: [#7](https://github.com/ahmedadoha/ai-peer-council/issues/7)). |
+| Nothing happens for minutes | A round can take several minutes with CLI peers. Open `.council/live_exchange.md`: its Status line shows who is working. See [Watching a session live](#watching-a-session-live). |
 | `/council` missing in VS Code on macOS/Linux | Known bug [#4](https://github.com/ahmedadoha/ai-peer-council/issues/4). |
 
 ---

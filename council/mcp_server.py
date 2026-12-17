@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 import traceback
+from collections.abc import Callable
 from typing import Any
 
 from council import __version__
@@ -94,7 +95,8 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "name": "council_run_round_1",
         "description": (
             "Execute full Round 1 (Step 1A parallel blind proposals + Step 1B interactive peer discussion) "
-            "in one fast call while streaming every peer response live to `live_exchange.md`."
+            "in one call while streaming every peer response live to `live_exchange.md`. It can take a few minutes: "
+            "before calling it, tell the Owner to open `live_exchange_path` in a side tab to watch live."
         ),
         "inputSchema": {
             "type": "object",
@@ -240,8 +242,30 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
 class CouncilMCPServer:
     """Handles MCP JSON-RPC 2.0 requests and dispatches them to CouncilOrchestrator."""
 
-    def __init__(self, orchestrator: CouncilOrchestrator | None = None) -> None:
+    def __init__(
+        self,
+        orchestrator: CouncilOrchestrator | None = None,
+        send: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.orchestrator = orchestrator or CouncilOrchestrator()
+        # Writer for out-of-band JSON-RPC notifications (progress); injectable for tests.
+        self._send = send or _write_rpc_message
+
+    def _make_progress_callback(self, token: Any) -> Callable[[str], None]:
+        """Build a callback that emits MCP `notifications/progress` for this tool call."""
+        counter = {"n": 0}
+
+        def _emit(message: str) -> None:
+            counter["n"] += 1
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/progress",
+                    "params": {"progressToken": token, "progress": counter["n"], "message": message},
+                }
+            )
+
+        return _emit
 
     async def handle_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "council_start_session":
@@ -306,7 +330,14 @@ class CouncilMCPServer:
             return None
 
         if method == "initialize":
-            client_proto = (msg.get("params") or {}).get("protocolVersion") or "2024-11-05"
+            init_params = msg.get("params") or {}
+            client_proto = init_params.get("protocolVersion") or "2024-11-05"
+            client_info = init_params.get("clientInfo") or {}
+            if isinstance(client_info, dict) and client_info.get("name"):
+                host = str(client_info["name"]).strip()
+                if client_info.get("version"):
+                    host = f"{host} {str(client_info['version']).strip()}"
+                self.orchestrator.host_name = host
             return {
                 "jsonrpc": "2.0",
                 "id": msg_id,
@@ -334,6 +365,10 @@ class CouncilMCPServer:
             params = msg.get("params") or {}
             tool_name = str(params.get("name", ""))
             tool_args = params.get("arguments") or {}
+            token = (params.get("_meta") or {}).get("progressToken")
+            self.orchestrator.progress_callback = (
+                self._make_progress_callback(token) if token is not None else None
+            )
             try:
                 result_obj = await self.handle_tool_call(tool_name, tool_args)
                 return {
@@ -350,6 +385,7 @@ class CouncilMCPServer:
                     },
                 }
             except Exception as exc:
+                self.orchestrator.progress_callback = None
                 err_text = f"Council tool error in `{tool_name}`: {exc}\n{traceback.format_exc(limit=3)}"
                 return {
                     "jsonrpc": "2.0",
