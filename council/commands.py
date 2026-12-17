@@ -44,6 +44,11 @@ _EXCLUDE_CMD_RE = re.compile(
     r"(?<!\S)/(?:exclude|skip)\s+([@A-Za-z0-9_.\-,]+)",
     re.IGNORECASE,
 )
+# Per-session role: `/role claude=skeptic` (preset name or one word)
+_ROLE_CMD_RE = re.compile(
+    r"(?<!\S)/role\s+@?([A-Za-z0-9_.\-]+)\s*[=:]\s*([A-Za-z][A-Za-z0-9_\-]*)",
+    re.IGNORECASE,
+)
 _AT_MENTION_RE = re.compile(r"^\s*@([A-Za-z0-9_.\-]+)[\s,:;\-]*(.+)$", re.DOTALL)
 
 # Explicit stance patterns (prioritizing structured stance tags over casual words)
@@ -68,6 +73,7 @@ class ParsedOwnerInput:
     peer_question: str | None = None
     model_overrides: dict[str, str] = field(default_factory=dict)
     excluded_seats: list[str] = field(default_factory=list)
+    role_overrides: dict[str, str] = field(default_factory=dict)
 
 
 def resolve_seat_name(raw_name: str, known_seats: list[str] | None = None) -> str | None:
@@ -128,7 +134,14 @@ def parse_owner_input(text: str, known_seats: list[str] | None = None) -> Parsed
             if seat and seat not in excluded_seats:
                 excluded_seats.append(seat)
 
+    role_overrides: dict[str, str] = {}
+    for m in _ROLE_CMD_RE.finditer(text):
+        seat = resolve_seat_name(m.group(1), known_seats)
+        if seat:
+            role_overrides[seat] = m.group(2).lower()
+
     cleaned = _NOVOTE_RE.sub("", text)
+    cleaned = _ROLE_CMD_RE.sub("", cleaned)
     cleaned = _MODEL_KV_CMD_RE.sub("", cleaned)
     cleaned = _SEAT_MODEL_SHORT_RE.sub("", cleaned)
     cleaned = _EXCLUDE_CMD_RE.sub("", cleaned)
@@ -154,6 +167,7 @@ def parse_owner_input(text: str, known_seats: list[str] | None = None) -> Parsed
         peer_question=peer_question,
         model_overrides=model_overrides,
         excluded_seats=excluded_seats,
+        role_overrides=role_overrides,
     )
 
 

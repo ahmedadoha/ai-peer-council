@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 import uuid
+from dataclasses import replace
 
 from council.adapters.base import PeerAdapter
 from council.adapters.mock import MockPeerAdapter
@@ -45,6 +46,7 @@ from council.models import (
     WinSource,
 )
 from council.prompts import (
+    ROLE_SUGGESTION,
     build_celebration_prompt,
     build_interactive_turn_prompt,
     build_mvp_vote_prompt,
@@ -173,6 +175,7 @@ class CouncilOrchestrator:
         budget_dict: dict[str, Any] | None = None,
         novote: bool = False,
         peer_overrides: list[dict[str, Any]] | None = None,
+        roles: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Initialize a new council session:
@@ -189,6 +192,8 @@ class CouncilOrchestrator:
             combined_overrides.append({"seat": seat, "model": model_val, "enabled": True})
         for seat in parsed_topic.excluded_seats:
             combined_overrides.append({"seat": seat, "enabled": False})
+        for seat, role in parsed_topic.role_overrides.items():
+            combined_overrides.append({"seat": seat, "role": role})
 
         config = load_config(self.repo_root, peer_overrides=combined_overrides or None)
         explicitly_disabled = {
@@ -234,6 +239,34 @@ class CouncilOrchestrator:
             reasons = "; ".join(f"{e['seat']}: {e['reason']}" for e in excluded_peers) or "no peers configured"
             raise RuntimeError(f"Cannot start council session — no active peers are ready ({reasons}).")
 
+        role_warnings: list[str] = []
+        role_suggestion: str | None = None
+        wanted_roles = [r.strip() for r in (roles or []) if r and r.strip()]
+        if wanted_roles and len(healthy_peers) == 1:
+            base = healthy_peers[0]
+            healthy_peers = [
+                replace(
+                    base,
+                    seat=f"{base.seat}-{role.title()}",
+                    display_name=f"{base.display_name} ({role.title()})",
+                    role=role,
+                )
+                for role in dict.fromkeys(wanted_roles)
+            ]
+            peer_summaries = [
+                {**peer_summaries[0], "seat": p.seat, "role": p.role or ""} for p in healthy_peers
+            ]
+        elif wanted_roles:
+            role_warnings.append(
+                "`roles` only applies when exactly one model is available; use `/role <seat>=<role>` "
+                "or the `role` field in the config to give seats roles."
+            )
+        elif len(healthy_peers) == 1 and not healthy_peers[0].role:
+            role_suggestion = ROLE_SUGGESTION
+        for summary, peer in zip(peer_summaries, healthy_peers):
+            if peer.role:
+                summary["role"] = peer.role
+
         effective_novote = bool(novote or parsed_topic.has_novote)
         budget = BudgetConfig.from_dict(budget_dict) if budget_dict else config.default_budget
         ws = str(Path(workspace_path).resolve()) if workspace_path else str(Path.cwd())
@@ -261,7 +294,7 @@ class CouncilOrchestrator:
             moderator=self.host_name,
         )
         self.ledger.create_session(session)
-        warnings = self._secret_exposure_warnings(healthy_peers, ws)
+        warnings = self._secret_exposure_warnings(healthy_peers, ws) + role_warnings
         live_path = init_live_exchange_file(
             session, excluded_peers=excluded_peers or None, warnings=warnings or None
         )
@@ -281,6 +314,7 @@ class CouncilOrchestrator:
             "excluded_peers": excluded_peers,
             "warnings": warnings,
             "moderator": self.host_name or None,
+            "role_suggestion": role_suggestion,
             "tell_the_owner": (
                 f"The council is about to run: {estimate['text']}. To follow the conversation live, "
                 f"open `{live_path}` in a side tab; it updates as each model finishes, and its Status line "

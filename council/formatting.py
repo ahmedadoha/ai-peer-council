@@ -35,7 +35,12 @@ def slugify(text: str, max_len: int = 42) -> str:
 
 
 def seat_badge(seat: str) -> str:
-    return SEAT_BADGES.get(seat.strip().lower(), f"🟪 {seat}")
+    key = seat.strip().lower()
+    if key not in SEAT_BADGES and "-" in key:  # role seat such as "Claude-Skeptic"
+        base = SEAT_BADGES.get(key.split("-", 1)[0])
+        if base:
+            return base.split(" ", 1)[0] + " " + seat
+    return SEAT_BADGES.get(key, f"🟪 {seat}")
 
 
 def stance_badge(stance: Stance) -> str:

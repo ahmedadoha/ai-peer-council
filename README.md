@@ -133,6 +133,7 @@ The installer backs up every config file it changes (`.bak`).
 | :--- | :--- | :--- |
 | `/gpt <model>`, `/claude <model>`, `/gemini <model>`, `/model <Seat>=<model>` | In your opening prompt | Use a different model for this session only (e.g. `/claude opus`). |
 | `/exclude <peer>` or `/skip <peer>` | In your opening prompt | Leave a peer out this time (e.g. `/exclude claude`). |
+| `/role <peer>=<role>` | In your opening prompt | Give a seat a viewpoint this time (e.g. `/role claude=skeptic`). Roles: `skeptic`, `security`, `cost`, `builder`. |
 | `/novote` | In your opening prompt | Collaborative mode, no MVP vote or scoreboard. |
 | `@Gemini`, `@ChatGPT`, `@Claude <question>` | After a summary | Ask one peer directly. Aliases like `@gpt`, `@codex`, `@opus` also work. |
 | *"Run round 2 with constraint X"* | After a summary | Starts another round. Rounds never start on their own. |
@@ -181,6 +182,12 @@ Peers and limits live in [`council.config.json`](./council.config.json). Changes
 
 - `"model": ""` on the ChatGPT seat means *use whatever model is selected in ChatGPT Desktop / Codex*.
 - The scoreboard tracks wins by seat *and* by exact model, so upgrading a model doesn't reset history.
+
+### Roles and one-model councils
+
+A seat can have an optional `"role"` that adds one line to its prompt, so the model argues from that angle. Built-in roles are `skeptic`, `security`, `cost` and `builder`; any other text is used as written (e.g. `"role": "accessibility reviewer"`). Roles also work next to normal vendor seats.
+
+**Only one subscription?** Copy [`council.config.single-model.example.json`](./council.config.single-model.example.json) to `council.local.json`. It turns the three vendor seats off and adds three Claude seats (Builder, Skeptic, Security) that run on the same model. Or do nothing: when only one model is available, the moderator offers to split it into role seats for you. All seats share one model, so the debate is about perspective, not independent vendors.
 
 **Other peer types** (set `adapter` and the fields shown):
 
