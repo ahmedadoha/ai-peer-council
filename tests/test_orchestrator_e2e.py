@@ -17,7 +17,7 @@ from council.orchestrator import CouncilOrchestrator
 class TestOrchestratorE2E(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp_dir.name)
+        self.root = Path(self.tmp_dir.name).resolve()
         self.workspace_dir = self.root / "my_active_project"
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
         (self.root / "council.config.json").write_text(
