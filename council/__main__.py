@@ -8,6 +8,7 @@ import sys
 from council.config import load_config
 from council.ledger import CouncilLedger
 from council.orchestrator import CouncilOrchestrator
+from council.secrets import CODEX_SECRET_WARNING
 
 
 def run_doctor() -> int:
@@ -33,6 +34,12 @@ def run_doctor() -> int:
             all_ready = False
         model_label = orch._effective_peer_model(peer, adapter)
         print(f"  {badge} {peer.seat:<10} (adapter={peer.adapter:<13} model={model_label}) -> {detail}")
+
+    if any(
+        p.adapter == "cli" and (p.cli_provider or p.cli_executable or "").lower() == "codex"
+        for p in cfg.active_peers()
+    ):
+        print(f"\n[NOTE] {CODEX_SECRET_WARNING}")
 
     return 0 if all_ready else 1
 

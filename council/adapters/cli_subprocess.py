@@ -15,6 +15,7 @@ from typing import Any
 from council.adapters.base import AdapterResponse, PeerAdapter
 from council.config import resolve_api_key
 from council.models import PeerConfig, ResearchConfig
+from council.secrets import claude_deny_rules
 
 _DEFAULT_MODEL_TOKENS = {"", "default", "auto"}
 
@@ -177,6 +178,7 @@ class CLISubprocessAdapter(PeerAdapter):
                 "--no-session-persistence",
                 "--disallowedTools",
                 "mcp__*",
+                *claude_deny_rules(),
                 "--tools",
                 tools_csv,
             ]

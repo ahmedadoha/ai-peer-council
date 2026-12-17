@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from council.models import ResearchConfig
+from council.secrets import SENSITIVE_DIR_NAMES, is_sensitive_name, is_sensitive_path
 
 IGNORED_DIRS = {
     ".git",
@@ -21,11 +22,6 @@ IGNORED_DIRS = {
     ".idea",
     ".vscode",
 }
-
-SENSITIVE_FILE_PATTERNS = re.compile(
-    r"(^\.env(?:\..+)?$|.*\.(?:pem|key|pfx|p12)$|^council\.local\.json$)",
-    re.IGNORECASE,
-)
 
 
 class WorkspaceResearchSandbox:
@@ -47,7 +43,8 @@ class WorkspaceResearchSandbox:
         candidate = (self.root / cleaned).resolve()
         if not candidate.is_relative_to(self.root):
             raise PermissionError(f"Access denied: '{relative_path}' escapes workspace root.")
-        if candidate.is_file() and SENSITIVE_FILE_PATTERNS.match(candidate.name):
+        rel = candidate.relative_to(self.root).as_posix()
+        if rel != "." and is_sensitive_path(rel):
             raise PermissionError(f"Access denied: '{candidate.name}' is a protected secret file.")
         return candidate
 
@@ -60,9 +57,11 @@ class WorkspaceResearchSandbox:
 
         results: list[str] = []
         for dirpath, dirnames, filenames in os.walk(target):
-            dirnames[:] = [d for d in sorted(dirnames) if d not in IGNORED_DIRS]
+            dirnames[:] = [
+                d for d in sorted(dirnames) if d not in IGNORED_DIRS and d.lower() not in SENSITIVE_DIR_NAMES
+            ]
             for fname in sorted(filenames):
-                if SENSITIVE_FILE_PATTERNS.match(fname):
+                if is_sensitive_name(fname):
                     continue
                 full = Path(dirpath) / fname
                 rel = str(full.relative_to(self.root)).replace("\\", "/")
@@ -110,9 +109,11 @@ class WorkspaceResearchSandbox:
             files_to_scan.append(target)
         else:
             for dirpath, dirnames, filenames in os.walk(target):
-                dirnames[:] = [d for d in sorted(dirnames) if d not in IGNORED_DIRS]
+                dirnames[:] = [
+                d for d in sorted(dirnames) if d not in IGNORED_DIRS and d.lower() not in SENSITIVE_DIR_NAMES
+            ]
                 for fname in sorted(filenames):
-                    if not SENSITIVE_FILE_PATTERNS.match(fname):
+                    if not is_sensitive_name(fname):
                         files_to_scan.append(Path(dirpath) / fname)
 
         for fpath in files_to_scan:

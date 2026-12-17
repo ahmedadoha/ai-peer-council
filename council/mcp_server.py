@@ -107,7 +107,7 @@ MCP_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "name": "council_run_round_1_blind",
         "description": (
-            "Execute Step 1A only: Send the confirmed brief simultaneously in parallel to all 3 peers "
+            "Execute Step 1A only: Send the confirmed brief simultaneously in parallel to all active peers "
             "with zero cross-visibility (prefer `council_run_round_1` to run 1A + 1B without extra Moderator latency)."
         ),
         "inputSchema": {

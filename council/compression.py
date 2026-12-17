@@ -32,7 +32,7 @@ def compress_round_to_living_brief(
 ) -> LivingBrief:
     """
     Compress round turns into a compact LivingBrief + Open Questions state
-    so Round N+1 never re-sends bloated full raw transcripts across all 3 models.
+    so Round N+1 never re-sends bloated full raw transcripts across all active models.
     """
     confirmed_facts = list(prior_brief.confirmed_facts)
     open_questions: list[str] = []
