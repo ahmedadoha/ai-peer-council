@@ -96,7 +96,26 @@ def resolve_safe_output_dir(
 
     target = ws / ".council"
     target.mkdir(parents=True, exist_ok=True)
+    _ensure_self_gitignore(target)
     return target
+
+
+def _ensure_self_gitignore(folder: Path) -> None:
+    """Write `<folder>/.gitignore` containing `*` so transcripts are never committed by accident.
+
+    Only created when missing, so a user who deletes it (to commit outputs) is not overridden
+    unless the folder is recreated. Never touches the project's own `.gitignore`.
+    """
+    gitignore = folder / ".gitignore"
+    if not gitignore.exists():
+        try:
+            gitignore.write_text(
+                "# Created by AI Peer Council: session transcripts may quote project files.\n"
+                "# Delete this file if you want to commit them.\n*\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
 
 
 def live_exchange_path(session: SessionRecord) -> Path:
@@ -119,6 +138,7 @@ def _peer_model_display(model: str) -> str:
 def init_live_exchange_file(
     session: SessionRecord,
     excluded_peers: list[dict[str, str]] | None = None,
+    warnings: list[str] | None = None,
 ) -> Path:
     """Create or reset `live_exchange.md` when a new session starts."""
     path = live_exchange_path(session)
@@ -136,6 +156,8 @@ def init_live_exchange_file(
     if excluded_peers:
         excl_line = "; ".join(f"**{e['seat']}** ({e['reason']})" for e in excluded_peers)
         lines.append(f"- **Excluded / Inactive Seats:** {excl_line}")
+    for warning in warnings or []:
+        lines.append(f"- ⚠️ **Warning:** {warning}")
     lines.extend(
         [
             f"- **Voting Mode:** `{'Collaborative (/novote)' if session.novote else 'Blind Peer Vote Enabled'}`",

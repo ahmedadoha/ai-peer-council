@@ -1,5 +1,7 @@
 # AI Peer Council
 
+[![tests](https://github.com/ahmedadoha/ai-peer-council/actions/workflows/tests.yml/badge.svg)](https://github.com/ahmedadoha/ai-peer-council/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 **Ask Gemini, ChatGPT and Claude the same question from inside your AI app. They answer separately, debate briefly, and you get a written recommendation plus a prompt you can hand to your coding AI.**
 
 Works inside **Claude Code**, **ChatGPT Desktop (Codex)**, **Google Antigravity** and **VS Code (Copilot Agent Mode)**. Pure Python 3.11+, no extra packages.
@@ -192,9 +194,9 @@ Peers and limits live in [`council.config.json`](./council.config.json). Changes
 ## Security and privacy
 
 - **Read-only.** Peers can read your project files but cannot change them. API peers get three read-only tools locked to your project folder. Claude runs with `Read, Glob, Grep` only, and Codex runs with `--sandbox read-only`.
-- **Secret files: partial protection.** API peers (Gemini by default) cannot see `.env`, `*.pem`, `*.key`, `*.pfx`, `*.p12` or `council.local.json`. **The Claude and ChatGPT CLI peers currently can read any file in your project, including `.env`.** Until [#2](https://github.com/ahmedadoha/ai-peer-council/issues/2) is fixed, don't run the council in folders that contain secrets you don't want sent to those providers.
+- **Secret files.** `.env*`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa`/`id_ed25519`, `credentials.json`, `.npmrc`, `.pypirc`, `*.tfvars`, `secrets.*`, `council.local.json` and the `.ssh/`, `.aws/`, `.gnupg/` folders are hidden from API peers and denied to the Claude CLI peer. **The ChatGPT (Codex) CLI has no per-file deny option**, so it can still read them: the council warns you at session start (and in `python -m council doctor`) when it finds such files, and you can drop that seat with `/exclude ChatGPT`.
 - **Your files go to the providers.** Anything a peer reads is sent to that model's company (Google, OpenAI, Anthropic), under your account's terms.
-- **Session files are not gitignored yet.** Add `.council/` to your project's `.gitignore` if you don't want transcripts committed (see [#10](https://github.com/ahmedadoha/ai-peer-council/issues/10)).
+- **Session files are git-ignored.** The council creates `.council/.gitignore` (containing `*`) so transcripts are never committed by accident. Delete that file if you want to commit them.
 - **No recursion.** When peers run inside Claude Code or Codex, MCP tools are turned off for them, so the council can't call itself.
 
 ---
@@ -234,10 +236,8 @@ More detail: [concept and protocol](./MULTI_AGENT_COUNCIL_CONCEPT.md) · [implem
 
 The full ranked list is in [#21](https://github.com/ahmedadoha/ai-peer-council/issues/21). Top items:
 
-1. Add a license ([#1](https://github.com/ahmedadoha/ai-peer-council/issues/1))
-2. Block secret files for CLI peers ([#2](https://github.com/ahmedadoha/ai-peer-council/issues/2))
-3. Example session in the README ([#5](https://github.com/ahmedadoha/ai-peer-council/issues/5)) and a no-setup `demo` command ([#6](https://github.com/ahmedadoha/ai-peer-council/issues/6))
-4. Progress updates during long rounds ([#7](https://github.com/ahmedadoha/ai-peer-council/issues/7))
+1. Example session in the README ([#5](https://github.com/ahmedadoha/ai-peer-council/issues/5)) and a no-setup `demo` command ([#6](https://github.com/ahmedadoha/ai-peer-council/issues/6))
+2. Progress updates during long rounds ([#7](https://github.com/ahmedadoha/ai-peer-council/issues/7))
 
 Ideas and bug reports are welcome. Please [open an issue](https://github.com/ahmedadoha/ai-peer-council/issues).
 
@@ -245,4 +245,4 @@ Ideas and bug reports are welcome. Please [open an issue](https://github.com/ahm
 
 ## License
 
-No license has been chosen yet, so all rights are reserved for now. See [#1](https://github.com/ahmedadoha/ai-peer-council/issues/1).
+[MIT](./LICENSE)

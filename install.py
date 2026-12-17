@@ -4,7 +4,7 @@ Supports all 4 AI coding hosts (where each host's active native model acts as Ne
   - Antigravity (`~/.gemini/config/plugins/ai-peer-council/` + `config.json` toggle)
   - ChatGPT Desktop / Codex (`~/.codex/config.toml` + `~/.agents/skills/` & `~/.codex/skills/`)
   - Claude Code / Claude Desktop (`~/.claude.json` + `~/.claude/skills/multi-agent-council/`)
-  - VS Code (`%APPDATA%\\Code\\User\\mcp.json` + `prompts/council.prompt.md`)
+  - VS Code (`<VS Code user dir>/mcp.json` + `prompts/council.prompt.md`)
 
 Usage (PowerShell / Bash):
   python install.py --all
@@ -273,9 +273,21 @@ def status_claude() -> str:
 # ---------------------------------------------------------------------------
 # 4. VS Code (`%APPDATA%\Code\User\mcp.json` + `prompts/council.prompt.md`)
 # ---------------------------------------------------------------------------
+def vscode_user_dir(platform: str | None = None) -> Path:
+    """VS Code's per-user settings folder for the current OS."""
+    platform = platform or sys.platform
+    home = Path.home()
+    if platform.startswith("win"):
+        base = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    elif platform == "darwin":
+        base = home / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return base / "Code" / "User"
+
+
 def vscode_paths() -> tuple[Path, Path]:
-    appdata = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    user_dir = appdata / "Code" / "User"
+    user_dir = vscode_user_dir()
     return user_dir / "mcp.json", user_dir / "prompts" / "council.prompt.md"
 
 

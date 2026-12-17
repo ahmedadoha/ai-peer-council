@@ -11,10 +11,15 @@ from __future__ import annotations
 
 from council.models import LivingBrief, PeerConfig, TurnRecord
 
-SESSION_MVP_RUBRIC_BLOCK = """### Session MVP Rubric (Active for This Meeting)
-At the conclusion of this session, the 3 peers will vote blindly (no self-voting) on who delivered the highest value to the Owner:
+_MVP_RUBRIC_TEMPLATE = """### Session MVP Rubric (Active for This Meeting)
+At the conclusion of this session, the {peer_count} peers will vote blindly (no self-voting) on who delivered the highest value to the Owner:
 1. **Primary Criterion:** Originating the core winning solution, delivering the highest-impact architectural/strategic improvement, or uncovering a decisive blind spot.
 2. **Anti-Stubbornness Guardrail:** Digging in on a disproven idea loses votes; upgrading or adopting a stronger peer idea is respected (though agreeing alone never beats originating or materially improving the solution)."""
+
+
+def build_mvp_rubric_block(peer_count: int) -> str:
+    """MVP rubric text with the real number of active voters (never a hardcoded 3)."""
+    return _MVP_RUBRIC_TEMPLATE.format(peer_count=peer_count)
 
 
 def build_peer_system_prompt(
@@ -31,7 +36,7 @@ def build_peer_system_prompt(
         else "- If a factual dispute requires external verification, flag `[Needs Verification: <item>]` for Moderator arbitration."
     )
     sections = [
-        f"You are **{peer.display_name}** (seat: `{peer.seat}`), an equal peer in a 3-model AI Council alongside {', '.join(other_seats)}.",
+        f"You are **{peer.display_name}** (seat: `{peer.seat}`), an equal peer in a {len(all_seats)}-model AI Council alongside {', '.join(other_seats)}.",
         "The Host Chat AI is a strictly neutral, non-voting Moderator.",
         "",
         "### Core Operating Principles",
@@ -47,7 +52,7 @@ def build_peer_system_prompt(
         tools_line,
     ]
     if not novote:
-        sections.extend(["", SESSION_MVP_RUBRIC_BLOCK])
+        sections.extend(["", build_mvp_rubric_block(len(all_seats))])
     return "\n".join(sections)
 
 
@@ -205,7 +210,7 @@ def build_mvp_vote_prompt(
         f"## Phase 4 — Blind Session MVP Vote (Voter: `{voter_seat}`)\n"
         f"{retry_banner}\n"
         f"**Eligible Candidates (No Self-Voting):** {', '.join(eligible_other_seats)}\n\n"
-        f"{SESSION_MVP_RUBRIC_BLOCK}\n\n"
+        f"{build_mvp_rubric_block(len(eligible_other_seats) + 1)}\n\n"
         f"### Final Living Brief\n{living_brief.to_prompt_block()}\n\n"
         f"### Compact Peer Digest\n{digest}\n\n"
         "Respond strictly as JSON with a 1-sentence justification and a 1-sentence win quote:\n"

@@ -19,6 +19,7 @@ from council.commands import (
 )
 from council.compression import compress_round_to_living_brief
 from council.config import CouncilConfig, load_config
+from council.secrets import CODEX_SECRET_WARNING, find_sensitive_files
 from council.formatting import (
     append_live_notice,
     append_live_round_footer,
@@ -242,7 +243,10 @@ class CouncilOrchestrator:
             current_round=0,
         )
         self.ledger.create_session(session)
-        live_path = init_live_exchange_file(session, excluded_peers=excluded_peers or None)
+        warnings = self._secret_exposure_warnings(healthy_peers, ws)
+        live_path = init_live_exchange_file(
+            session, excluded_peers=excluded_peers or None, warnings=warnings or None
+        )
 
         return {
             "session_id": session.id,
@@ -254,7 +258,23 @@ class CouncilOrchestrator:
             "budget": session.budget.to_dict(),
             "peers": peer_summaries,
             "excluded_peers": excluded_peers,
+            "warnings": warnings,
         }
+
+    @staticmethod
+    def _secret_exposure_warnings(peers: list[PeerConfig], workspace: str) -> list[str]:
+        """Warn when a Codex CLI seat is active and the workspace holds files that look like secrets."""
+        has_codex = any(
+            p.adapter == "cli"
+            and (p.cli_provider or p.cli_executable or "").lower() == "codex"
+            for p in peers
+        )
+        if not has_codex:
+            return []
+        found = find_sensitive_files(workspace)
+        if not found:
+            return []
+        return [f"{CODEX_SECRET_WARNING} Found: {', '.join(found)}."]
 
     async def run_round_1_blind(self, session_id: str) -> dict[str, Any]:
         """
@@ -296,8 +316,9 @@ class CouncilOrchestrator:
                 cleaned_raw, _ = extract_and_strip_hidden_ballot(peer.seat, resp.content, all_seats)
                 if not cleaned_raw.strip():
                     raise RuntimeError(f"Peer '{peer.seat}' returned an empty proposal.")
+                # Read the stance BEFORE truncation so a cut-off footer cannot flip BLOCK/CONCERN to ENDORSE.
+                stance = extract_stance(cleaned_raw)
                 capped_text, _ = truncate_to_word_limit(cleaned_raw, session.budget.max_words_per_turn)
-                stance = extract_stance(capped_text)
                 if stance == Stance.NONE:
                     stance = Stance.ENDORSE
                 turn = TurnRecord(
