@@ -1,4 +1,4 @@
-"""CLI entrypoint: `python -m council doctor | scoreboard | mcp`."""
+"""CLI entrypoint: `python -m council doctor | scoreboard | demo | mcp`."""
 
 from __future__ import annotations
 
@@ -59,10 +59,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="Check configured council peers, CLI binaries, and API keys")
     sub.add_parser("scoreboard", help="Display all-time council MVP standings")
     sub.add_parser("mcp", help="Run the Stdio JSON-RPC 2.0 MCP server")
+    demo_p = sub.add_parser("demo", help="Run a full scripted session (no keys, no CLIs) and show the output files")
+    demo_p.add_argument("--out", help="Folder for the generated files (default: a new temp folder)")
 
     args = parser.parse_args(argv)
     if args.command == "scoreboard":
         return run_scoreboard()
+    if args.command == "demo":
+        from council.demo import run_demo
+
+        return run_demo(args.out)
     if args.command == "mcp":
         from council.mcp_server import run_stdio_server
 

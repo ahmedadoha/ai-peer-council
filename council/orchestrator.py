@@ -26,6 +26,7 @@ from council.formatting import (
     append_live_section_header,
     append_live_turn,
     init_live_exchange_file,
+    set_live_status,
     live_exchange_path,
     resolve_safe_output_dir,
 )
@@ -84,6 +85,22 @@ class CouncilOrchestrator:
         self._adapter_factory = adapter_factory or self._default_adapter_factory
         cfg = load_config(self.repo_root)
         self.ledger = CouncilLedger(cfg.db_path)
+        # Host app name (e.g. "claude-code 2.1"), set by the MCP server from `initialize.clientInfo`.
+        self.host_name: str = ""
+        # Optional hook the MCP server sets per tool call to emit `notifications/progress`.
+        self.progress_callback: Callable[[str], None] | None = None
+
+    def _report(self, session: SessionRecord, message: str, *, done: bool = False) -> None:
+        """Tell the user what is happening: live-file status line + host progress notification.
+
+        Costs zero model calls and never raises (a UI nicety must not break a round).
+        """
+        try:
+            set_live_status(session, message, done=done)
+            if self.progress_callback is not None:
+                self.progress_callback(message)
+        except Exception:
+            pass
 
     def _default_adapter_factory(self, peer: PeerConfig, config: CouncilConfig) -> PeerAdapter:
         adapter_type = peer.adapter.lower()
@@ -241,12 +258,14 @@ class CouncilOrchestrator:
             peers=healthy_peers,
             status=SessionStatus.ACTIVE,
             current_round=0,
+            moderator=self.host_name,
         )
         self.ledger.create_session(session)
         warnings = self._secret_exposure_warnings(healthy_peers, ws)
         live_path = init_live_exchange_file(
             session, excluded_peers=excluded_peers or None, warnings=warnings or None
         )
+        set_live_status(session, "Ready. Waiting for Round 1 to start.")
 
         return {
             "session_id": session.id,
@@ -259,6 +278,12 @@ class CouncilOrchestrator:
             "peers": peer_summaries,
             "excluded_peers": excluded_peers,
             "warnings": warnings,
+            "moderator": self.host_name or None,
+            "tell_the_owner": (
+                f"The council is about to run and may take a few minutes. To follow the conversation live, "
+                f"open `{live_path}` in a side tab; it updates as each model finishes, and its Status line "
+                f"shows who is working now."
+            ),
         }
 
     @staticmethod
@@ -338,9 +363,21 @@ class CouncilOrchestrator:
         tasks = [asyncio.create_task(_call_peer_safe(p)) for p in session.peers]
         turns_by_seat: dict[str, TurnRecord] = {}
         excluded_in_round: list[dict[str, str]] = []
+        total_blind = len(tasks)
+        done_blind = 0
+        pending_seats = [p.seat for p in session.peers]
+        self._report(session, f"Round 1A: {', '.join(pending_seats)} are writing independent proposals…")
 
         for finished in asyncio.as_completed(tasks):
             peer, turn_rec, err_msg = await finished
+            done_blind += 1
+            pending_seats = [x for x in pending_seats if x != peer.seat]
+            waiting = f" Still waiting for {', '.join(pending_seats)}." if pending_seats else ""
+            self._report(
+                session,
+                f"Round 1A: {peer.seat} {'proposed' if err_msg is None else 'did not respond'} "
+                f"({done_blind}/{total_blind}).{waiting}",
+            )
             if err_msg is not None or turn_rec is None:
                 reason = err_msg or "Unresponsive peer"
                 excluded_in_round.append({"seat": peer.seat, "reason": reason})
@@ -506,6 +543,11 @@ class CouncilOrchestrator:
                     eligible_other_seats=eligible_others,
                 )
 
+                self._report(
+                    session,
+                    f"Round {r_num} discussion, turn {tracker.turns_used + 1}/{max_turns_this_round}: "
+                    f"{peer.seat} is replying…",
+                )
                 try:
                     # Give ~40 extra words of adapter headroom so secret footer lines are never cut off mid-sentence
                     resp = await adapters[peer.seat].generate(
@@ -644,6 +686,11 @@ class CouncilOrchestrator:
 
         stances_dict = {k: v.value for k, v in latest_stances.items()}
         append_live_round_footer(session, r_num, converged, convergence_note, stances_dict)
+        self._report(
+            session,
+            f"Round {r_num} finished. {convergence_note.rstrip('. ')}. Waiting for the Owner's next step.",
+            done=True,
+        )
 
         snap = tracker.snapshot()
         return {

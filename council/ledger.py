@@ -142,6 +142,7 @@ class CouncilLedger:
             )
             self._ensure_column(conn, "sessions", "output_dir", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "sessions", "implementation_prompt", "TEXT")
+            self._ensure_column(conn, "sessions", "moderator", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "mvp_votes", "win_quote", "TEXT NOT NULL DEFAULT ''")
 
     def create_session(self, session: SessionRecord) -> SessionRecord:
@@ -154,8 +155,8 @@ class CouncilLedger:
                     id, topic, enhanced_brief, workspace_path, output_dir, novote, status,
                     current_round, budget_json, living_brief_json, peers_json,
                     winner_seat, winner_model_id, win_source, celebration_line,
-                    final_summary, implementation_prompt, created_at, closed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    final_summary, implementation_prompt, created_at, closed_at, moderator
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.id,
@@ -177,6 +178,7 @@ class CouncilLedger:
                     session.implementation_prompt,
                     session.created_at,
                     session.closed_at,
+                    session.moderator,
                 ),
             )
         return session
@@ -206,6 +208,7 @@ class CouncilLedger:
             implementation_prompt=row["implementation_prompt"],
             created_at=row["created_at"],
             closed_at=row["closed_at"],
+            moderator=row["moderator"] or "",
         )
 
     def update_session(self, session: SessionRecord) -> None:

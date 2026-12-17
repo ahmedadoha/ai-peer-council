@@ -25,6 +25,7 @@ Once the Owner confirms the brief & budget:
    - Pass `workspace_path` set to the Owner's **active project workspace** (and optionally `output_dir` set to `<active_workspace_dir>/.council` or the current discussion's artifact directory — **never** pass the `ai-peer-council` plugin repo path).
    - If the Owner requested specific model(s) or excluded a seat in natural language, pass `peer_overrides` (e.g., `[{"seat": "ChatGPT", "model": "gpt-6.2-sol"}]` or `[{"seat": "Claude", "enabled": false}]`).
    - Note the returned `live_exchange_path` (`live_exchange.md`), which streams every model's response to disk in real time as each turn finishes.
+   - Give the Owner the `tell_the_owner` message from the start result (one short sentence: the round takes a few minutes; open `live_exchange.md` in a side tab to watch live).
 2. Call `council_run_round_1(session_id)` to execute both Blind Parallel Proposals (1A) and Interactive Peer Discussion (1B) in one lean pass while streaming turns live to `live_exchange.md`.
    - If `excluded_peers` is non-empty (e.g., an inactive/expired subscription or unavailable CLI), note briefly which seat was auto-excluded and continue seamlessly with the active models.
    - *(Do **not** generate final session `.md` files yet—those are created only when the Owner closes with `/end` or `/vote`.)*

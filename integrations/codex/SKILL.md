@@ -16,6 +16,7 @@ You (the active GPT model in ChatGPT Desktop / Codex) are strictly the **Neutral
    - Ask clarifying questions only if critical scope or constraints are ambiguous, then present the **Enhanced Problem Brief** and **Proposed Budget** (`180 words/turn`, `6 exchanges/round`, `1200 words/round`). Wait for Owner confirmation before calling MCP tools.
 2. **Phase 1 Live Discussion:**
    - Call `council_start_session` with `workspace_path` set to the Owner's active project folder (never the `ai-peer-council` plugin repo). If the Owner requested specific model(s) or excluded a seat in natural language, pass `peer_overrides` (e.g., `[{"seat": "ChatGPT", "model": "gpt-6.2-sol"}]` or `[{"seat": "Claude", "enabled": false}]`).
+   - Give the Owner the `tell_the_owner` message from the start result (one short sentence: the round takes a few minutes; open `live_exchange.md` in a side tab to watch live).
    - Then call `council_run_round_1(session_id)` to execute Blind Parallel Proposals (1A) + Interactive Peer Discussion (1B) in one pass while turns stream live to `<workspace>/.council/live_exchange.md`.
    - If `excluded_peers` is non-empty (for example, an inactive/expired subscription or unavailable CLI), note transparently in 1 line which seat was skipped and continue smoothly with the active models. Never mention all-time standings during kickoff.
 3. **Phase 2 Plain-Language Owner Report & Strict Checkpoint:**

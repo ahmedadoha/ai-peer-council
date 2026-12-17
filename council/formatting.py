@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 from council.models import (
@@ -150,9 +151,14 @@ def init_live_exchange_file(
         "",
         "> 🟢 **Live Exchange Feed** — Keep this file open in a side tab to watch each model's turn appear live as it completes.",
         "",
+        "> ⏳ **Status:** Starting… *(this line updates while the council works)*",
+        "",
         f"- **Session ID:** `{session.id}`",
         f"- **Peers:** {peers_line}",
     ]
+    mod_note = moderator_note(session.moderator, session.peers)
+    if mod_note:
+        lines.append(f"- **Moderator:** {mod_note}")
     if excluded_peers:
         excl_line = "; ".join(f"**{e['seat']}** ({e['reason']})" for e in excluded_peers)
         lines.append(f"- **Excluded / Inactive Seats:** {excl_line}")
@@ -270,6 +276,9 @@ def format_discussion_markdown(
         f"- **Council Peers:** {peers_line}",
         f"- **Mode:** `{'Collaborative (/novote)' if session.novote else 'MVP Vote'}`",
     ]
+    _mod = moderator_note(session.moderator, session.peers)
+    if _mod:
+        md.append(f"- **Moderator:** {_mod}")
     if session.winner_seat:
         md.append(
             f"- **Session MVP Winner:** 🏆 **{session.winner_seat}** "
@@ -399,6 +408,7 @@ def format_proposal_and_prompt_markdown(session: SessionRecord) -> str:
         "",
         f"- **Date:** `{(session.created_at or '')[:19].replace('T', ' ')} UTC`",
         f"- **Workspace:** `{session.workspace_path}`",
+        *([f"- **Moderator:** {_mod_line}"] if (_mod_line := moderator_note(session.moderator, session.peers)) else []),
         "",
         "---",
         "",
@@ -416,3 +426,49 @@ def format_proposal_and_prompt_markdown(session: SessionRecord) -> str:
         "",
     ]
     return "\n".join(md).strip() + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Moderator disclosure (#12) and live status line (#7)
+# ---------------------------------------------------------------------------
+_HOST_VENDOR_HINTS = (
+    (("claude",), "Claude"),
+    (("codex", "chatgpt", "openai"), "ChatGPT"),
+    (("antigravity", "gemini"), "Gemini"),
+)
+
+
+def moderator_note(moderator: str, peers: list) -> str:
+    """One-line disclosure of who moderates, flagging a same-vendor peer when we can tell."""
+    if not moderator.strip():
+        return ""
+    note = f"**{moderator.strip()}** (host app; summarizes and does not vote)"
+    low = moderator.lower()
+    seats = {p.seat.lower(): p.seat for p in peers}
+    for hints, seat in _HOST_VENDOR_HINTS:
+        if any(h in low for h in hints) and seat.lower() in seats:
+            note += f". Same vendor as the **{seats[seat.lower()]}** seat, so weigh its summary with that in mind"
+            break
+    return note
+
+
+_STATUS_LINE_RE = re.compile(r"^> (?:⏳|✅) \*\*Status:\*\*.*$", re.MULTILINE)
+
+
+def set_live_status(session: SessionRecord, text: str, done: bool = False) -> None:
+    """Rewrite the single status line near the top of `live_exchange.md` (no growth, no LLM calls)."""
+    path = live_exchange_path(session)
+    if not path.is_file():
+        return
+    icon = "✅" if done else "⏳"
+    stamp = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+    line = f"> {icon} **Status:** {text.strip()} *(updated {stamp})*"
+    try:
+        content = path.read_text(encoding="utf-8")
+        if _STATUS_LINE_RE.search(content):
+            content = _STATUS_LINE_RE.sub(lambda _m: line, content, count=1)
+        else:
+            return
+        path.write_text(content, encoding="utf-8")
+    except OSError:
+        pass
