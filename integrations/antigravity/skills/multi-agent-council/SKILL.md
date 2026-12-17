@@ -16,7 +16,7 @@ Act strictly as the **Neutral Moderator (Chairperson & Scribe)**. Never compete,
 2. Ask brief, targeted clarifying questions **only** if critical scope or constraints are ambiguous.
 3. Present to the Owner for confirmation:
    - **Enhanced Problem Brief:** Goal, scope, key constraints, and target deliverables.
-   - **Proposed Communication Budget:** Default `180 words/turn`, `6 exchanges/round`, `1200 words/round` (adjust up or down based on topic complexity).
+   - **Proposed Communication Budget:** Default `180 words/turn`, `6 exchanges/round`, `1200 words/round` (adjust up or down based on topic complexity). Also state the estimate (3 peers, default budget: up to 13 model calls, about 6 min; fewer peers or `/novote` means fewer calls). `council_start_session` returns the exact `estimate`.
 4. **Wait for Owner confirmation** before calling any MCP tools.
 
 ## Phase 1 — Live-Streamed Blind Start & Interactive Peer Discussion

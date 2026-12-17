@@ -125,3 +125,22 @@ class RoundBudgetTracker:
             soft_warning_active=self.should_inject_soft_warning,
             hard_stop_reached=self.is_hard_stopped,
         )
+
+
+# Rough typical wall time of one CLI/API peer call; used only for the pre-session estimate.
+SECONDS_PER_CALL = 40
+
+
+def estimate_session(peer_count: int, budget: BudgetConfig, novote: bool = False) -> dict[str, int | str]:
+    """Upper-bound estimate of one session with a single interactive round (no token counts).
+
+    Blind round and MVP votes run in parallel (one call-time each); debate turns run one after another.
+    """
+    n = max(0, peer_count)
+    votes = 0 if novote else n + 1  # ballots + winner's celebration line
+    calls = n + budget.max_exchanges_per_round + votes
+    steps = 1 + budget.max_exchanges_per_round + (0 if novote else 2)
+    minutes = max(1, round(steps * SECONDS_PER_CALL / 60))
+    words = budget.max_words_per_round
+    text = f"up to {calls} model calls, about {minutes} min, up to {words:,} words of discussion"
+    return {"calls": calls, "minutes": minutes, "discussion_words": words, "text": text}

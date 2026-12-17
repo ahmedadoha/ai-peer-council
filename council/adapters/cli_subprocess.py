@@ -297,7 +297,7 @@ class CLISubprocessAdapter(PeerAdapter):
             fallback = self._build_fallback_adapter()
             if fallback is not None:
                 return await fallback.generate(system_prompt, user_prompt, workspace_path, max_words)
-            guide_hint = "codex_integration.md" if self._provider() == "codex" else "claude_integration.md"
+            guide_hint = "docs/codex_integration.md" if self._provider() == "codex" else "docs/claude_integration.md"
             raise RuntimeError(
                 f"CLI binary '{self._exe_name()}' not found for seat '{self.peer_config.seat}'. "
                 f"See {guide_hint} or configure an API adapter in council.config.json."

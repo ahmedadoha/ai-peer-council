@@ -28,13 +28,13 @@ Example: you open your project in Claude Code and type:
 
 > *Convene the council to review `architecture.md` and recommend the simplest reliable MVP stack.*
 
-1. **Clarify.** Your app's own model acts as a neutral **moderator**. It restates your question as a short brief and proposes a word budget. You reply *"Confirmed"* or adjust it.
+1. **Clarify.** Your app's own model acts as a neutral **moderator**. It restates your question as a short brief and proposes a word budget with an estimate of model calls and time (for example "up to 13 model calls, about 6 min"). You reply *"Confirmed"* or adjust it.
 2. **Blind answers.** Gemini, ChatGPT and Claude read your project files (read-only) and each write a proposal at the same time, without seeing the others.
 3. **Short debate.** They take turns: critique, adopt better ideas, and tag their stance. You can watch it live: open `.council/live_exchange.md` in a side tab (see [Watching a session live](#watching-a-session-live)).
 4. **Plain summary.** The moderator gives you a plain-English summary: the recommendation, why, and the trade-offs. Nothing more runs until you say so.
 5. **Your call.** Ask a follow-up (`@Claude why not Postgres?`), request another round, or type `/end`.
 6. **Files saved** in `<your project>/.council/`:
-   - `<topic>-discussion.md`: the full exchange
+   - `<topic>-discussion.md`: the full exchange, with actual calls and words per model
    - `<topic>-proposal-and-prompt.md`: Part 1 is the summary for you; Part 2 is a prompt for your next coding AI
 
 ```mermaid
@@ -47,7 +47,7 @@ flowchart LR
     E -->|/end| F[2 Markdown files<br/>+ optional MVP vote]
 ```
 
-> 📸 *A full example session (sample output files and a screenshot) is planned. See [#5](https://github.com/ahmedadoha/ai-peer-council/issues/5).*
+**See the output:** [`examples/sqlite-vs-postgres/`](./examples/sqlite-vs-postgres/) has the two files from a sample session ([discussion](./examples/sqlite-vs-postgres/sqlite-vs-postgres-discussion.md), [recommendation + prompt](./examples/sqlite-vs-postgres/sqlite-vs-postgres-proposal-and-prompt.md)). The replies in that sample are scripted by the `demo` command; the structure is exactly what a real session writes.
 
 ### Who does what
 
@@ -67,8 +67,8 @@ flowchart LR
 - Python **3.11+** and Git
 - At least **one** peer you can use (all three is best):
   - **Gemini:** an API key from [Google AI Studio](https://aistudio.google.com/)
-  - **ChatGPT:** ChatGPT Desktop or the Codex CLI, signed in (see [codex_integration.md](./codex_integration.md))
-  - **Claude:** the Claude Code CLI, signed in with a Pro/Max plan (see [claude_integration.md](./claude_integration.md))
+  - **ChatGPT:** ChatGPT Desktop or the Codex CLI, signed in (see [codex_integration.md](./docs/codex_integration.md))
+  - **Claude:** the Claude Code CLI, signed in with a Pro/Max plan (see [claude_integration.md](./docs/claude_integration.md))
 
 A peer that isn't set up is simply skipped, so you can start with one or two.
 
@@ -230,6 +230,8 @@ If a host cuts off long tool calls, call `council_run_round_1_blind` and then `c
 ## Project layout and tests
 
 ```text
+docs/               Setup guides, protocol concept and implementation log
+examples/           Sample session output
 council/            Python package: orchestrator, MCP server, prompts, voting, ledger, adapters
 integrations/       Skill / prompt files for Claude Code, Codex, Antigravity and VS Code
 tests/              Unit, sandbox, installer and end-to-end tests
@@ -243,7 +245,7 @@ Run the tests (no keys needed):
 python -m unittest discover -s tests -v
 ```
 
-More detail: [concept and protocol](./MULTI_AGENT_COUNCIL_CONCEPT.md) · [implementation log](./IMPLEMENTATION_PLAN.md) · [Claude setup](./claude_integration.md) · [Codex setup](./codex_integration.md)
+More detail: [concept and protocol](./docs/MULTI_AGENT_COUNCIL_CONCEPT.md) · [implementation log](./docs/IMPLEMENTATION_PLAN.md) · [Claude setup](./docs/claude_integration.md) · [Codex setup](./docs/codex_integration.md)
 
 ---
 
@@ -251,8 +253,8 @@ More detail: [concept and protocol](./MULTI_AGENT_COUNCIL_CONCEPT.md) · [implem
 
 The full ranked list is in [#21](https://github.com/ahmedadoha/ai-peer-council/issues/21). Top items:
 
-1. Example session in the README ([#5](https://github.com/ahmedadoha/ai-peer-council/issues/5)) and a no-setup `demo` command ([#6](https://github.com/ahmedadoha/ai-peer-council/issues/6))
-2. Progress updates during long rounds ([#7](https://github.com/ahmedadoha/ai-peer-council/issues/7))
+1. Role-based seats and single-model councils ([#15](https://github.com/ahmedadoha/ai-peer-council/issues/15))
+2. Session presets ([#16](https://github.com/ahmedadoha/ai-peer-council/issues/16)) and session history ([#18](https://github.com/ahmedadoha/ai-peer-council/issues/18))
 
 Ideas and bug reports are welcome. Please [open an issue](https://github.com/ahmedadoha/ai-peer-council/issues).
 
